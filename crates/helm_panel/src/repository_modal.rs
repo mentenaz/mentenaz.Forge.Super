@@ -491,10 +491,16 @@ impl Render for HelmRepositoryModal {
                                         .label("Create new repo")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             let parent = this.parent.clone();
+                                            log::info!(
+                                                "helm_panel: publish dialog: Create new repo clicked"
+                                            );
                                             cx.emit(DismissEvent);
-                                            // Opened after this dialog has gone, not from
-                                            // inside its own click handler.
-                                            cx.defer_in(window, move |_, window, cx| {
+                                            // Opened after this dialog has gone, not from inside
+                                            // its own click handler. `Window::defer`, not
+                                            // `Context::defer_in`: that one belongs to this dialog,
+                                            // which is dropped when it closes, so its deferred call
+                                            // never ran and the next dialog never opened.
+                                            window.defer(cx, move |window, cx| {
                                                 parent.update(cx, |panel, cx| {
                                                     panel.handle_publish_create_new(window, cx);
                                                 });

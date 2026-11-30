@@ -197,6 +197,10 @@ impl HelmPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        log::info!(
+            "helm_panel: creating repository {name} on GitHub (publishing this workspace: {})",
+            attach.is_some()
+        );
         // A publish creates the repository on GitHub first and runs `git`
         // afterwards: refuse before creating anything when the folder is not
         // trusted (the dialog was open before the answer changed, say).

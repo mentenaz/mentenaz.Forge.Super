@@ -114,6 +114,7 @@ impl HelmPanel {
             self.notify(message, cx);
             return;
         }
+        log::info!("helm_panel: opening the Publish to GitHub dialog");
         self.open_workspace_modal(HelmModalKind::PublishRepo, window, cx);
     }
 
@@ -158,6 +159,14 @@ impl HelmPanel {
                     message: format!("Could not read the account's commit identity: {error}"),
                 }),
             };
+            match &result {
+                Ok(()) => log::info!("helm_panel: connected to {full_name} and pushed"),
+                Err(failure) => log::warn!(
+                    "helm_panel: connecting to {full_name} failed (local repository kept: {}): {}",
+                    failure.local_repo,
+                    failure.message
+                ),
+            }
             this.update(cx, |this, cx| match result {
                 Ok(()) => this.notify(format!("Connected to {full_name} and pushed this workspace"), cx),
                 Err(AttachFailure {
@@ -225,21 +234,44 @@ impl HelmPanel {
             .flatten()
     }
 
-    /// The publish dialog's "Create new repo": the Create dialog in its
-    /// existing-repository mode.
+    /// The publish dialog's "Create new repo": the Create dialog. A repository
+    /// that has commits is connected and pushed as it is (the dialog's
+    /// existing-repository mode). One without any, such as a folder just
+    /// initialized, has nothing to push yet, so it gets the full flow that makes
+    /// the first commit before adding the remote and pushing.
     pub(super) fn handle_publish_create_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self
-            .workspace_root(cx)
-            .and_then(|root| root.file_name().map(|name| name.to_string_lossy().into_owned()))
+        let Some(root) = self.workspace_root(cx) else {
+            log::warn!("helm_panel: Create new repo: this window has no folder");
+            self.notify("This window has no folder to publish.", cx);
+            return;
+        };
+        let folder = root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.open_workspace_modal(
-            HelmModalKind::CreateRepo {
-                attach_local: true,
-                existing: Some(folder),
-            },
-            window,
-            cx,
-        );
+        cx.spawn_in(window, async move |this, cx| {
+            let probe = root.clone();
+            let has_commits = on_tokio(async move {
+                git(&["rev-parse", "--verify", "HEAD"], &probe).await.is_ok()
+            })
+            .await;
+            log::info!(
+                "helm_panel: Create new repo for {} (has commits: {has_commits})",
+                root.display()
+            );
+            this.update_in(cx, |this, window, cx| {
+                this.open_workspace_modal(
+                    HelmModalKind::CreateRepo {
+                        attach_local: true,
+                        existing: has_commits.then_some(folder),
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The follow-up to a `CreateRepo { attach_local: true }` run: creates
@@ -324,6 +356,14 @@ impl HelmPanel {
                     ),
                 }),
             };
+            match &result {
+                Ok(()) => log::info!("helm_panel: created {created} and pushed this workspace"),
+                Err(failure) => log::warn!(
+                    "helm_panel: publishing {created} failed (local repository kept: {}): {}",
+                    failure.local_repo,
+                    failure.message
+                ),
+            }
             this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.notify(
