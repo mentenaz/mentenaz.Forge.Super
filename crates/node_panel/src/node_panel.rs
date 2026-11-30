@@ -4374,13 +4374,14 @@ fn detect_spfx(project_path: &str) -> SpfxInfo {
     SpfxInfo::from_solution(&detect_solution(std::path::Path::new(project_path)))
 }
 
-/// The icon drawn before a project's kind. SharePoint, React and Vue have their own;
+/// The icon drawn before a project's kind. SharePoint, React, Vue and Vite have their own;
 /// the others use the JavaScript one until they get theirs.
 fn solution_icon(kind: SolutionKind) -> &'static str {
     match kind {
         SolutionKind::Spfx => "icons/file_icons/ms-sharepoint.svg",
         SolutionKind::React => "icons/file_icons/react.svg",
         SolutionKind::Vue => "icons/file_icons/vue.svg",
+        SolutionKind::Vite => "icons/file_icons/vite.svg",
         _ => "icons/file_icons/javascript.svg",
     }
 }
