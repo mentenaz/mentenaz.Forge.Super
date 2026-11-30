@@ -32,6 +32,7 @@
 //! alongside this panel — see that crate's own doc comment.
 
 mod node_panel_settings;
+mod solution;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ use gpui_component::{
     panel_header::PanelHeader,
     spinner::Spinner,
     tag::Tag,
+    tooltip::Tooltip,
 };
 use indexmap::IndexMap;
 use node_backend::{
@@ -76,6 +78,7 @@ use script_runner_panel::ScriptRunnerPanel;
 use script_runner_panel::command::{check_package_name, check_script_name};
 use serde::Deserialize;
 use settings::{DockSide, Settings as _};
+use solution::{SolutionInfo, SolutionKind, detect_solution};
 use workspace::{
     Workspace,
     dock::{DockPosition, Panel, PanelEvent},
@@ -330,6 +333,8 @@ pub struct NodePanel {
     processes: Entity<ProcessList>,
 
     spfx: SpfxInfo,
+    /// What the selected project is and the exact version of its framework.
+    solution: SolutionInfo,
     sppkg_files: Vec<String>,
 
     open: HashMap<String, bool>,
@@ -655,6 +660,7 @@ impl NodePanel {
                 script_output: Vec::new(),
                 processes,
                 spfx: SpfxInfo::default(),
+                solution: SolutionInfo::default(),
                 sppkg_files: Vec::new(),
                 open,
                 view_pkg: None,
@@ -987,6 +993,7 @@ impl NodePanel {
                                     panel.vulnerable = PackagesState::Ready(Vec::new());
                                     panel.audit_report = None;
                                     panel.spfx = SpfxInfo::default();
+                                    panel.solution = SolutionInfo::default();
                                     panel.sppkg_files = Vec::new();
                                 }
                             }
@@ -1497,14 +1504,17 @@ impl NodePanel {
         let proj = path.clone();
         let sppkg_proj = path.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let spfx = cx.background_spawn(async move { detect_spfx(&proj) }).await;
+            let solution = cx
+                .background_spawn(async move { detect_solution(std::path::Path::new(&proj)) })
+                .await;
             let sppkg = cx
                 .background_spawn(async move { scan_sppkg(&sppkg_proj) })
                 .await;
             cx.update(|app| {
                 if let Some(panel) = this.upgrade() {
                     panel.update(app, |panel, cx| {
-                        panel.spfx = spfx;
+                        panel.spfx = SpfxInfo::from_solution(&solution);
+                        panel.solution = solution;
                         panel.sppkg_files = sppkg;
                         cx.notify();
                     });
@@ -2259,6 +2269,7 @@ impl Render for NodePanel {
             .flex_col()
             .child(self.render_versions(cx))
             .child(versions_section)
+            .when_some(self.render_solution_row(cx), |body, row| body.child(row))
             .child(projects_section)
             .child(actions_section)
             .child(packages_section)
@@ -4034,16 +4045,46 @@ impl NodePanel {
         )
     }
 
+    /// `[icon] Next.js 15.1.7` for a project of a known kind other than SPFx (which has
+    /// its own section). `None` when the project is of no known kind.
+    fn render_solution_row(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let kind = self
+            .solution
+            .kind
+            .filter(|kind| *kind != SolutionKind::Spfx)?;
+        let label = self.solution.label()?;
+        let tooltip = self.solution.tooltip();
+        let theme = cx.theme();
+        Some(
+            div()
+                .id("solution-row")
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .child(
+                    svg()
+                        .path(solution_icon(kind))
+                        .size(px(16.0))
+                        .text_color(theme.primary),
+                )
+                .child(Tag::primary().child(label))
+                .when_some(tooltip, |row, text| {
+                    row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+                })
+                .into_any_element(),
+        )
+    }
+
     fn render_spfx(&self, cx: &Context<Self>) -> impl IntoElement {
         let mut col = div().flex().flex_col();
         let theme = cx.theme();
 
-        let version_str = self.spfx.version.as_deref().unwrap_or("");
-        let badge_text = if version_str.is_empty() {
-            "SPFx".to_string()
-        } else {
-            format!("SPFx {version_str}")
-        };
+        // `SPFx 1.23.2`: the version that is installed, or the one package.json asks
+        // for, not the generator's (see `solution.rs`). The kind alone when unknown.
+        let badge_text = self.solution.label().unwrap_or_else(|| "SPFx".to_string());
+        let badge_tooltip = self.solution.tooltip();
 
         col = col.child(
             div()
@@ -4058,7 +4099,16 @@ impl NodePanel {
                         .size(px(16.0))
                         .text_color(theme.primary),
                 )
-                .child(Tag::primary().child(badge_text))
+                .child(
+                    div()
+                        .id("solution-badge")
+                        .child(Tag::primary().child(badge_text))
+                        .when_some(badge_tooltip, |badge, text| {
+                            badge.tooltip(move |window, cx| {
+                                Tooltip::new(text.clone()).build(window, cx)
+                            })
+                        }),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -4307,54 +4357,31 @@ struct SpfxInfo {
     version: Option<String>,
 }
 
-fn detect_spfx(project_path: &str) -> SpfxInfo {
-    let yo_rc = std::path::Path::new(project_path).join(".yo-rc.json");
-    if let Ok(raw) = std::fs::read_to_string(&yo_rc)
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw)
-        && let Some(generator) = json.get("@microsoft/generator-sharepoint")
-    {
-        let version = generator
-            .get("version")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-        return SpfxInfo {
-            is_spfx: true,
-            version,
-        };
-    }
-
-    let pks = std::path::Path::new(project_path)
-        .join("config")
-        .join("package-solution.json");
-    if pks.exists() {
-        return SpfxInfo {
-            is_spfx: true,
-            version: None,
-        };
-    }
-
-    let pkg = std::path::Path::new(project_path).join("package.json");
-    if let Ok(raw) = std::fs::read_to_string(&pkg)
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw)
-    {
-        for key in ["dependencies", "devDependencies"] {
-            if let Some(obj) = json.get(key).and_then(|v| v.as_object()) {
-                for dep_name in obj.keys() {
-                    if dep_name.starts_with("@microsoft/sp-") {
-                        let version = obj[dep_name].as_str().map(String::from);
-                        return SpfxInfo {
-                            is_spfx: true,
-                            version,
-                        };
-                    }
-                }
-            }
+impl SpfxInfo {
+    /// The SPFx-specific part of what was detected: whether it is an SPFx solution, and
+    /// its exact version. The rest of the panel's SPFx features hang off `is_spfx`.
+    fn from_solution(solution: &SolutionInfo) -> Self {
+        SpfxInfo {
+            is_spfx: solution.kind == Some(SolutionKind::Spfx),
+            version: solution.version.clone(),
         }
     }
+}
 
-    SpfxInfo {
-        is_spfx: false,
-        version: None,
+/// The SPFx part of [`detect_solution`], for the tests of the SPFx rules.
+#[cfg(test)]
+fn detect_spfx(project_path: &str) -> SpfxInfo {
+    SpfxInfo::from_solution(&detect_solution(std::path::Path::new(project_path)))
+}
+
+/// The icon drawn before a project's kind. SharePoint, React and Vue have their own;
+/// the others use the JavaScript one until they get theirs.
+fn solution_icon(kind: SolutionKind) -> &'static str {
+    match kind {
+        SolutionKind::Spfx => "icons/file_icons/ms-sharepoint.svg",
+        SolutionKind::React => "icons/file_icons/react.svg",
+        SolutionKind::Vue => "icons/file_icons/vue.svg",
+        _ => "icons/file_icons/javascript.svg",
     }
 }
 
