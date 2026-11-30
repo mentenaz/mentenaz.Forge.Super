@@ -23,3 +23,6 @@ tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-registry.workspace = true
+
+[lints]
+workspace = true

@@ -38,3 +38,6 @@ ignored = ["async-std"]
 http_client = { workspace = true, features = ["test-support"] }
 smol.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

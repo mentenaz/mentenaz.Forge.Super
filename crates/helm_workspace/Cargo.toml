@@ -21,3 +21,6 @@ helm_ui.workspace = true
 language.workspace = true
 markdown.workspace = true
 workspace.workspace = true
+
+[lints]
+workspace = true

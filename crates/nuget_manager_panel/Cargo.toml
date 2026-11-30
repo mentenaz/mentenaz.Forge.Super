@@ -25,3 +25,6 @@ ui.workspace = true
 urlencoding.workspace = true
 workspace.workspace = true
 worktree.workspace = true
+
+[lints]
+workspace = true

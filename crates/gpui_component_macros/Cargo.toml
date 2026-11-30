@@ -16,3 +16,6 @@ syn = "2.0"
 
 [package.metadata.cargo-machete]
 ignored = ["proc-macro2", "core-text"]
+
+[lints]
+workspace = true

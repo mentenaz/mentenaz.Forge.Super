@@ -16,3 +16,6 @@ ide_env.workspace = true
 log.workspace = true
 net.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

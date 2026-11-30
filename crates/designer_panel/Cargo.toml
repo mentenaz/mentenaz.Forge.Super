@@ -35,3 +35,6 @@ worktree.workspace = true
 [dev-dependencies]
 db = { workspace = true, features = ["test-support"] }
 
+
+[lints]
+workspace = true

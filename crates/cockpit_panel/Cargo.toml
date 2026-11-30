@@ -19,3 +19,6 @@ settings.workspace = true
 sysinfo = { workspace = true, features = ["disk", "network"] }
 ui.workspace = true
 workspace.workspace = true
+
+[lints]
+workspace = true

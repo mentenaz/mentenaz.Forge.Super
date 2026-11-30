@@ -11,3 +11,6 @@ publish = false
 [lib]
 path = "src/ide_env.rs"
 doctest = false
+
+[lints]
+workspace = true

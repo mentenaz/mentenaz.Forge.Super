@@ -27,3 +27,6 @@ urlencoding.workspace = true
 workspace.workspace = true
 worktree.workspace = true
 zed_actions.workspace = true
+
+[lints]
+workspace = true

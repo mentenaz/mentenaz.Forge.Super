@@ -26,3 +26,6 @@ serde_json.workspace = true
 ui.workspace = true
 urlencoding.workspace = true
 workspace.workspace = true
+
+[lints]
+workspace = true

@@ -32,3 +32,6 @@ tokio = { workspace = true, features = ["process", "sync"] }
 ui.workspace = true
 workspace.workspace = true
 zed_credentials_provider.workspace = true
+
+[lints]
+workspace = true

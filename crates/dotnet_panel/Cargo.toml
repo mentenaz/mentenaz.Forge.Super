@@ -24,3 +24,6 @@ settings.workspace = true
 sysinfo.workspace = true
 ui.workspace = true
 workspace.workspace = true
+
+[lints]
+workspace = true

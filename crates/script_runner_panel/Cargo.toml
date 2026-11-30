@@ -23,3 +23,6 @@ tokio = { workspace = true, features = ["sync"] }
 ui.workspace = true
 workspace.workspace = true
 worktree.workspace = true
+
+[lints]
+workspace = true

@@ -37,3 +37,6 @@ windows = { workspace = true, features = ["Win32_System_JobObjects"] }
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

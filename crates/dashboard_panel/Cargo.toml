@@ -27,3 +27,6 @@ python_panel.workspace = true
 rust_panel.workspace = true
 ui.workspace = true
 workspace.workspace = true
+
+[lints]
+workspace = true
