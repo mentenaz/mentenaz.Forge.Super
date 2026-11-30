@@ -452,7 +452,6 @@ gpui-base = { path = "crates/gpui_base" }
 gpui-component = { path = "crates/gpui_component" }
 gpui-component-assets = { path = "crates/gpui_component_assets" }
 gpui-component-macros = { path = "crates/gpui_component_macros" }
-gpui-component-story = { path = "crates/gpui_component_story" }
 gpui-fps = { path = "crates/gpui_component_fps" }
 grammars = { path = "crates/grammars" }
 hang_telemetry = { path = "crates/hang_telemetry" }
