@@ -140,11 +140,10 @@ the latest `dev-v*` tag, and a message of the form
 - The `N` in the tag is the fourth part of the installer version
   (`1.27.0.N`), which winget and Windows compare, so tag numbers must only
   go up. `RELEASE_VERSION` stays the crate version.
-- A tag starts two workflows. `build_installers` builds Windows and Linux (`.deb`,
+- A tag starts three workflows. `build_installers` builds Windows and Linux (`.deb`,
   `.tar.gz`, apt edge) and publishes the release; `build_macos` builds
-  `Mentenaz-Forge-Super-aarch64.dmg` and adds it to that release when it is done (the
-  Intel build was dropped from tags after it was cancelled at about three hours on
-  dev-v62 and dev-v63; run `build_macos` by hand with architecture `x86_64` to build one).
+  `Mentenaz-Forge-Super-aarch64.dmg` and `build_macos_intel` builds
+  `Mentenaz-Forge-Super-x86_64.dmg`, and each adds its file to that release when it is done.
   macOS builds on
   `macos-26` with Xcode 26 and is only ad-hoc signed, as there is no Apple
   Developer account, so Gatekeeper warns on first open. Any platform can also
@@ -160,6 +159,12 @@ the latest `dev-v*` tag, and a message of the form
   already exists (or a lost `.dmg`) run it by hand: Actions -> build_macos -> Run workflow,
   or `gh workflow run build_macos.yml --ref main -f tag=dev-vN -f architecture=aarch64`.
   A new tag does not cancel a Mac build in progress (its own concurrency group).
+- The Intel `.dmg` has its own workflow too, `build_macos_intel`, started by the same tag with
+  a 300 minute limit and the same attach step. It is separate on purpose: if it fails or times
+  out nothing else is affected, the release just has no Intel image (it was cancelled at about
+  three hours on dev-v62 and dev-v63 under the old limit). The website homepage hides file
+  names with `x86_64`, so the Intel image is only on the GitHub release page. Run it by hand:
+  `gh workflow run build_macos_intel.yml --ref main -f tag=dev-vN`.
 - GitHub often cancels the macOS jobs after 15 minutes with "not acquired by
   Runner" (no free Apple runner). That is not a build error: once the whole
   run has finished, re-run just those with `gh run rerun <id> --failed`.

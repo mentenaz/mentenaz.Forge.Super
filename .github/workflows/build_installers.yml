@@ -560,9 +560,10 @@ jobs:
           >   **Privacy & Security** and choose **Open Anyway** (on older macOS:
           >   right-click the app and choose **Open**), or run
           >   \`xattr -cr "/Applications/Mentenaz Forge Super.app"\` after copying it
-          >   over. The disk image (Apple Silicon) is built in a separate run and
+          >   over. The Apple Silicon disk image is built in a separate run and
           >   added to this release when it is ready, usually a while after the
-          >   others.
+          >   others. An Intel disk image is built in a run of its own too, and is
+          >   added only if that run succeeds.
           > - **Linux:** an unsigned \`.tar.gz\` and \`.deb\`.
 
           **Check a download** was built by this repository's workflow and not
