@@ -154,8 +154,8 @@ the latest `dev-v*` tag, and a message of the form
   and the release used to wait for it. `build_macos` starts on the same `dev-v*` tag with a
   350 minute limit, builds that commit, then adds the `.dmg` to the tag's release and tells
   the website again. So the Windows and Linux files appear after about two hours and the
-  Mac one about an hour later. It waits for the release (4 checks, 4 minutes apart) and fails
-  with a message if there is none; the `.dmg` stays as the run's artifact. For a tag that
+  Mac one about an hour later. It waits for the release (every 5 minutes, up to 4 hours: Mac can finish before
+  Windows) and fails with a message if there is none; the `.dmg` stays as the run's artifact. For a tag that
   already exists (or a lost `.dmg`) run it by hand: Actions -> build_macos -> Run workflow,
   or `gh workflow run build_macos.yml --ref main -f tag=dev-vN -f architecture=aarch64`.
   A new tag does not cancel a Mac build in progress (its own concurrency group).

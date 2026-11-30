@@ -16,7 +16,7 @@
 #
 # The release is made by build_installers.yml's publish job (it writes the release
 # notes). This workflow only adds its file to it: it checks for the release every
-# 4 minutes, 4 times, and fails with a message if it is still missing. The .dmg stays
+# 5 minutes for up to 4 hours, and fails with a message if it is still missing. The .dmg stays
 # available as this run's artifact either way, and a run by hand for the same tag
 # attaches it again.
 #
@@ -121,7 +121,8 @@ jobs:
     # A tag push always attaches; a run by hand can opt out.
     if: ${{ github.event_name == 'push' || inputs.attach }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Longer than the wait for the release (4 hours) plus the steps around it.
+    timeout-minutes: 260
     # Repeated from the top level because a job-level block replaces it: the same
     # set build_installers.yml's publish job has.
     permissions:
@@ -141,23 +142,25 @@ jobs:
         with:
           subject-path: "dist/*"
 
-      # The release is created by the Windows and Linux publish, which writes
-      # its notes. Mac normally finishes after it, so this is a safety net.
+      # The release is created by the Windows and Linux publish, which writes its notes.
+      # A Mac build can finish before it (a cold Apple Silicon build took 1h29 where
+      # Windows took over two hours), so this waits for it: every 5 minutes, for up to
+      # 4 hours. Waiting costs nothing on a public repository.
       - name: Wait for the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tries=4
+          tries=48
           for attempt in $(seq 1 "$tries"); do
             if gh release view "$TAG" >/dev/null 2>&1; then
               echo "Release $TAG found."
               exit 0
             fi
             echo "Release $TAG not found yet (try $attempt of $tries)."
-            if [ "$attempt" -lt "$tries" ]; then sleep 240; fi
+            if [ "$attempt" -lt "$tries" ]; then sleep 300; fi
           done
-          echo "::error::Release $TAG was not found after about 16 minutes, so the Windows and Linux publish has not run. The .dmg is kept as this run's artifact macos-dmg-${ARCH}; run build_macos_intel again once the release exists."
+          echo "::error::Release $TAG was not found after about 4 hours, so the Windows and Linux publish has not run. The .dmg is kept as this run's artifact macos-dmg-${ARCH}; run build_macos_intel again once the release exists."
           exit 1
 
       - name: Attach the .dmg to the release
