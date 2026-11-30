@@ -4354,16 +4354,14 @@ impl NodePanel {
 #[derive(Clone, Default)]
 struct SpfxInfo {
     is_spfx: bool,
-    version: Option<String>,
 }
 
 impl SpfxInfo {
-    /// The SPFx-specific part of what was detected: whether it is an SPFx solution, and
-    /// its exact version. The rest of the panel's SPFx features hang off `is_spfx`.
+    /// Whether the project is an SPFx solution. The panel's SPFx features (the section, the
+    /// .sppkg list, Edit solution) hang off it; the version comes from `SolutionInfo`.
     fn from_solution(solution: &SolutionInfo) -> Self {
         SpfxInfo {
             is_spfx: solution.kind == Some(SolutionKind::Spfx),
-            version: solution.version.clone(),
         }
     }
 }
@@ -4615,8 +4613,8 @@ mod tests {
             &dir.path().join(".yo-rc.json"),
             r#"{ "@microsoft/generator-sharepoint": { "version": "1.18.2" } }"#,
         );
-        let info = detect_spfx(&dir.path().to_string_lossy());
-        assert!(info.is_spfx);
+        let info = detect_solution(dir.path());
+        assert_eq!(info.kind, Some(SolutionKind::Spfx));
         assert_eq!(info.version.as_deref(), Some("1.18.2"));
     }
 
@@ -4624,8 +4622,8 @@ mod tests {
     fn spfx_detected_from_package_solution_or_dependencies() {
         let dir = tempfile::tempdir().unwrap();
         write(&dir.path().join("config/package-solution.json"), "{}");
-        let info = detect_spfx(&dir.path().to_string_lossy());
-        assert!(info.is_spfx);
+        let info = detect_solution(dir.path());
+        assert_eq!(info.kind, Some(SolutionKind::Spfx));
         assert_eq!(info.version, None);
 
         let dir = tempfile::tempdir().unwrap();
@@ -4633,8 +4631,8 @@ mod tests {
             &dir.path().join("package.json"),
             r#"{ "devDependencies": { "@microsoft/sp-build-web": "1.18.2", "gulp": "4.0.2" } }"#,
         );
-        let info = detect_spfx(&dir.path().to_string_lossy());
-        assert!(info.is_spfx);
+        let info = detect_solution(dir.path());
+        assert_eq!(info.kind, Some(SolutionKind::Spfx));
         assert_eq!(info.version.as_deref(), Some("1.18.2"));
     }
 
