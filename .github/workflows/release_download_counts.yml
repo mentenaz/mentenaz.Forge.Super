@@ -1,10 +1,8 @@
 # Reads GitHub's download count for every file of every dev-vN release and sends them to the website,
 # which keeps them in its release_download_counts table (POST /api/releases/counts).
 #
-# By hand for now (Actions -> release_download_counts -> Run workflow). The daily schedule below is
-# commented out ON PURPOSE: the table must exist first (the website repository's migration
-# 20261202090000_release_download_counts.sql, applied to its Supabase project), or every run would
-# fail. Switch it on once the migration is applied and a run by hand has worked.
+# Runs daily, and by hand (Actions -> release_download_counts -> Run workflow). It needs the table
+# from the website repository's migration 20261202090000_release_download_counts.sql.
 #
 # The counts are GitHub's, so they include every request for a file, from people and from
 # automation. The release builds download recent .deb files to rebuild the apt repository, so the
@@ -14,8 +12,8 @@ name: release_download_counts
 
 on:
   workflow_dispatch:
-  # schedule:
-  #   - cron: "17 3 * * *"
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
