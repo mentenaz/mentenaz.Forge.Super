@@ -808,43 +808,55 @@ impl Render for HelmRepositoryModal {
                         .into_any_element()
                 } else {
                     let target = panel.clone_target_path(cx).unwrap_or_default();
-                    v_flex()
-                        .gap_2()
+                    // The path gets the full width and wraps, and the buttons have a row of
+                    // their own, so a long path cannot push them out of a narrow dialog.
+                    v_form()
                         .child(
-                            h_flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(format!("Clones into {target}")),
-                                )
-                                .child(
-                                    Button::new("helm-clone-choose-dir")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Choose folder…")
-                                        .on_click({
-                                            let parent = parent.clone();
-                                            cx.listener(move |_, _, _, cx| {
-                                                parent.update(cx, |panel, cx| panel.pick_clone_dir(cx));
-                                            })
-                                        }),
-                                ),
+                            field().label("Clones into").child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(target),
+                            ),
                         )
                         .child(
-                            Button::new("helm-clone-start")
-                                .primary()
-                                .icon(IconName::Github)
-                                .label("Clone repository")
-                                .on_click({
-                                    let parent = parent.clone();
-                                    cx.listener(move |_, _, window, cx| {
-                                        parent.update(cx, |panel, cx| panel.handle_clone(window, cx));
-                                    })
-                                }),
+                            field().child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("helm-clone-choose-dir")
+                                            .outline()
+                                            .icon(IconName::FolderOpen)
+                                            .label("Choose folder…")
+                                            .on_click({
+                                                let parent = parent.clone();
+                                                cx.listener(move |_, _, _, cx| {
+                                                    parent.update(cx, |panel, cx| {
+                                                        panel.pick_clone_dir(cx)
+                                                    });
+                                                })
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("helm-clone-start")
+                                            .primary()
+                                            .icon(IconName::Github)
+                                            .label("Clone repository")
+                                            .on_click({
+                                                let parent = parent.clone();
+                                                cx.listener(move |_, _, window, cx| {
+                                                    parent.update(cx, |panel, cx| {
+                                                        panel.handle_clone(window, cx)
+                                                    });
+                                                })
+                                            }),
+                                    ),
+                            ),
                         )
                         .into_any_element()
                 }
