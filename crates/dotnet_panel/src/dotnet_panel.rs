@@ -190,9 +190,23 @@ pub struct DotNetPanel {
     _data_reload_task: Option<gpui::Task<()>>,
 
     _procs_poll: gpui::Task<()>,
+    /// Nothing is read or run until the panel is first shown (`ensure_started`).
+    started: bool,
 }
 
 impl DotNetPanel {
+    /// Starts looking for the SDK, projects, packages and processes, the first time something
+    /// shows this panel's data: the panel itself or the dashboard. Opening a workspace alone does
+    /// not run `dotnet`.
+    pub fn ensure_started(&mut self, cx: &mut Context<Self>) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        self._procs_poll = Self::spawn_processes_poll(cx);
+        init_discovery(cx);
+    }
+
     /// Detected .NET SDK version, for a future dashboard-style "runtime
     /// versions" summary.
     pub fn dotnet_version(&self) -> Option<&str> {
@@ -303,10 +317,9 @@ impl DotNetPanel {
                 run_subscription: None,
                 _rescan_task: None,
                 _data_reload_task: None,
-                _procs_poll: Self::spawn_processes_poll(cx),
+                _procs_poll: gpui::Task::ready(()),
+                started: false,
             };
-
-            init_discovery(cx);
 
             // Scan again when the project is trusted (or stop when it is not).
             forge_trust::on_trust_changed(cx, |this: &mut DotNetPanel, cx| {
@@ -531,6 +544,10 @@ impl DotNetPanel {
     /// pending task, and the last one to survive the debounce reruns
     /// `scan_projects`.
     fn schedule_project_rescan(&mut self, cx: &mut Context<Self>) {
+        // Not shown yet: the first scan, when it is, reads the current files.
+        if !self.started {
+            return;
+        }
         self._rescan_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
@@ -572,6 +589,9 @@ impl DotNetPanel {
     /// `schedule_project_rescan`, and skipped while a quick action is
     /// streaming so it can't race that run's own reload.
     fn schedule_data_reload(&mut self, cx: &mut Context<Self>) {
+        if !self.started {
+            return;
+        }
         self._data_reload_task =
             Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor()
@@ -805,6 +825,12 @@ fn section_container(
 
 impl Render for DotNetPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // In case it is drawn without having been activated.
+        if !self.started {
+            let panel = cx.entity();
+            cx.defer(move |cx| panel.update(cx, |panel, cx| panel.ensure_started(cx)));
+        }
+
         let panel_header = PanelHeader::new("Dotnet").icon(
             svg()
                 .path("icons/dotnet.svg")
@@ -944,6 +970,12 @@ impl Panel for DotNetPanel {
 
     fn panel_key() -> &'static str {
         "DotnetPanel"
+    }
+
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if active {
+            self.ensure_started(cx);
+        }
     }
 
     fn position(&self, _window: &Window, cx: &App) -> DockPosition {

@@ -147,6 +147,8 @@ impl DashboardPanel {
         }
         if let Some(panel) = &dotnet_panel {
             cx.observe(panel, |_, _, cx| cx.notify()).detach();
+            // The panel waits until its data is wanted, and the dashboard shows it.
+            panel.update(cx, |panel, cx| panel.ensure_started(cx));
         }
         if let Some(panel) = &rust_panel {
             cx.observe(panel, |_, _, cx| cx.notify()).detach();

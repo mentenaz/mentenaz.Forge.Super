@@ -283,6 +283,13 @@ pub struct NpmManagerPanel {
     /// True while `reload_visible`'s background refresh is still in flight, so
     /// the periodic auto-refresh timer and the manual reload never overlap.
     reload_in_flight: bool,
+    /// The projects are known but npm has not been run for the active one: it is when the tab is
+    /// next drawn, so a restored tab nobody looks at runs nothing.
+    first_load_due: bool,
+    /// Whether the tab was drawn since the last automatic refresh; a hidden tab is not refreshed.
+    drawn_since_refresh: bool,
+    /// An automatic refresh was skipped while hidden, to be done when the tab is drawn again.
+    refresh_due: bool,
     /// True when the workspace-root scan found no `package.json`, so the panel
     /// shows a "no Node projects found" notice instead of a phantom package
     /// list. The fallback project in `projects` stays so `active()` (read
@@ -349,7 +356,7 @@ impl NpmManagerPanel {
         })
         .detach();
 
-        // Periodic auto-refresh: while the panel is alive, re-run the active
+        // Periodic auto-refresh: while the tab is being shown, re-run the active
         // project's `installed`/`outdated`/`audit` lists every
         // `AUTO_REFRESH_INTERVAL`, unless a reload (manual or automatic) is
         // already in flight or an install/update action is running right now.
@@ -360,8 +367,17 @@ impl NpmManagerPanel {
                 let alive = cx.update(|app| {
                     if let Some(panel) = auto_refresh_this.upgrade() {
                         let _ = panel.update(app, |panel, cx| {
-                            if !panel.reload_in_flight && panel.running_action.is_none() {
+                            if panel.first_load_due
+                                || panel.reload_in_flight
+                                || panel.running_action.is_some()
+                            {
+                                return;
+                            }
+                            if std::mem::take(&mut panel.drawn_since_refresh) {
+                                // Draws the tab again if it is visible, which marks it drawn.
                                 panel.reload_active(true, cx);
+                            } else {
+                                panel.refresh_due = true;
                             }
                         });
                         true
@@ -409,6 +425,9 @@ impl NpmManagerPanel {
             error: None,
             running_action: None,
             reload_in_flight: false,
+            first_load_due: false,
+            drawn_since_refresh: false,
+            refresh_due: false,
             no_projects_found: false,
         }
     }
@@ -451,7 +470,8 @@ impl NpmManagerPanel {
             self.active_project = index;
         }
         self.scanning = false;
-        self.reload_visible(cx);
+        self.first_load_due = true;
+        cx.notify();
     }
 
     /// Re-runs the workspace-root scan. Used by the notice shown when no Node
@@ -559,6 +579,8 @@ impl NpmManagerPanel {
         if self.scanning || self.reload_in_flight || self.no_projects_found {
             return;
         }
+        self.first_load_due = false;
+        self.refresh_due = false;
         self.reload_in_flight = true;
         let ix = self.active_project;
         if !silent {
@@ -1018,6 +1040,15 @@ impl SerializableItem for NpmManagerPanel {
 
 impl Render for NpmManagerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Being drawn is how the tab knows it is on screen: load or refresh what waited for that.
+        self.drawn_since_refresh = true;
+        if !self.scanning && (self.first_load_due || self.refresh_due) {
+            let silent = !self.first_load_due;
+            self.first_load_due = false;
+            self.refresh_due = false;
+            let panel = cx.entity();
+            cx.defer(move |cx| panel.update(cx, |panel, cx| panel.reload_active(silent, cx)));
+        }
         let theme = cx.theme().clone();
         let view = cx.entity();
 
