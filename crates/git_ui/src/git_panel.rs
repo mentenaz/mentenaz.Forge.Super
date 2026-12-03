@@ -1,4 +1,5 @@
 mod branch_mode;
+mod commit_secrets;
 mod github_account;
 
 use git_ui_core::askpass_modal::AskPassModal;
@@ -4926,6 +4927,7 @@ impl GitPanel {
                 };
 
                 const MAX_DIFF_BYTES: usize = 20_000;
+                diff_text = commit_secrets::leave_out_secret_files(&diff_text);
                 diff_text = Self::compress_commit_diff(&diff_text, MAX_DIFF_BYTES);
 
                 let recent_commit_messages = futures::future::join_all(recent_commit_tasks)
