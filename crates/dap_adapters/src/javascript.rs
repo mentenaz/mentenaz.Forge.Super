@@ -235,6 +235,7 @@ impl JsDebugAdapter {
                 host,
                 port,
                 timeout,
+                stdio_proxy: None,
             }),
             request_args: StartDebuggingRequestArguments {
                 configuration,
@@ -636,10 +637,11 @@ impl DebugAdapter for JsDebugAdapter {
         true
     }
 
-    // js-debug ends a parent session itself: it is told the debug terminal's
-    // shell process id, and ends the terminal's session when that shell exits.
-    // Between two steps of a chain run there, the session has no children.
-    fn adapter_ends_parent_sessions(&self) -> bool {
+    // js-debug ends a parent session itself, so one whose last child has just ended is kept:
+    // navigation can replace every browser target, and a chain such as `a && b && c` run in a
+    // debug terminal has no child for a moment between two steps. A child the user stops still
+    // takes an otherwise empty parent with it.
+    fn keep_session_on_last_child_exit(&self, _config: &Value) -> bool {
         true
     }
 }

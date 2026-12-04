@@ -959,7 +959,7 @@ async fn test_parent_session_outlives_children_its_adapter_ended(
     // Child sessions copy their parent's quirks, so these hold for them too.
     parent_session.update(cx, |session, _| {
         session.set_quirks(SessionQuirks {
-            adapter_ends_parent_sessions: true,
+            keep_session_on_last_child_exit: true,
             ..session.quirks()
         })
     });
@@ -993,10 +993,6 @@ async fn test_parent_session_outlives_children_its_adapter_ended(
     cx.run_until_parked();
 
     dap_store.update(cx, |dap_store, cx| {
-        assert!(
-            first_child_session.read(cx).ended_by_adapter(),
-            "the adapter ended the first child"
-        );
         assert!(
             dap_store
                 .session_by_id(first_child_session.read(cx).session_id())
@@ -1045,14 +1041,87 @@ async fn test_parent_session_outlives_children_its_adapter_ended(
 
     dap_store.update(cx, |dap_store, cx| {
         assert!(
-            !second_child_session.read(cx).ended_by_adapter(),
-            "the user stopped the second child"
-        );
-        assert!(
             dap_store
                 .session_by_id(parent_session.read(cx).session_id())
                 .is_none(),
             "stopping the last child still ends the parent"
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_parent_session_can_survive_last_child_terminating(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/project"), json!({"index.html": ""}))
+        .await;
+    let project = Project::test(fs, [path!("/project").as_ref()], cx).await;
+    let dap_store = project.read_with(cx, |project, _| project.dap_store());
+    let workspace = init_test_workspace(&project, cx).await;
+    let parent_session = start_debug_session_with(
+        &workspace,
+        cx,
+        DebugTaskDefinition {
+            adapter: "fake-adapter".into(),
+            label: "Parent".into(),
+            config: json!({"request": "launch", "keepSessionOnLastChildExit": true}),
+            tcp_connection: None,
+        },
+        |_| {},
+    )
+    .unwrap();
+    let parent_client = parent_session.update(cx, |session, _| session.adapter_client().unwrap());
+    parent_client.on_response::<StartDebugging, _>(|_| {}).await;
+
+    let _subscription = project::debugger::test::intercept_debug_sessions(cx, |_| {});
+    let target_request = StartDebuggingRequestArguments {
+        configuration: json!({}),
+        request: StartDebuggingRequestArgumentsRequest::Launch,
+    };
+    parent_client
+        .fake_reverse_request::<StartDebugging>(target_request.clone())
+        .await;
+    cx.run_until_parked();
+
+    let child_session =
+        dap_store.read_with(cx, |store, _| store.session_by_id(SessionId(1)).unwrap());
+    let child_client = child_session.update(cx, |session, _| session.adapter_client().unwrap());
+    let child_disconnected = Arc::new(AtomicBool::new(false));
+    child_client.on_request::<Disconnect, _>({
+        let child_disconnected = child_disconnected.clone();
+        move |_, arguments| {
+            assert_eq!(arguments.terminate_debuggee, Some(false));
+            child_disconnected.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    });
+    child_client
+        .fake_event(dap::messages::Events::Terminated(Some(
+            dap::TerminatedEvent { restart: None },
+        )))
+        .await;
+    cx.run_until_parked();
+
+    assert!(child_disconnected.load(Ordering::SeqCst));
+    dap_store.read_with(cx, |store, cx| {
+        assert!(store.session_by_id(SessionId(1)).is_none());
+        assert!(!parent_session.read(cx).is_terminated());
+        assert!(
+            store
+                .session_by_id(parent_session.read(cx).session_id())
+                .is_some()
+        );
+    });
+
+    parent_client
+        .fake_reverse_request::<StartDebugging>(target_request)
+        .await;
+    cx.run_until_parked();
+    dap_store.read_with(cx, |store, cx| {
+        let replacement = store.session_by_id(SessionId(2)).unwrap();
+        assert_eq!(
+            replacement.read(cx).parent_id(cx),
+            Some(parent_session.read(cx).session_id())
         );
     });
 }

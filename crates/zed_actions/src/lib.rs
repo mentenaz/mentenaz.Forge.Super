@@ -476,6 +476,19 @@ pub mod project_panel {
         ]
     );
 }
+
+pub mod auto_update {
+    use gpui::actions;
+
+    actions!(
+        auto_update,
+        [
+            /// Checks for available updates.
+            Check,
+        ]
+    );
+}
+
 pub mod feedback {
     use gpui::actions;
 
@@ -629,8 +642,6 @@ pub mod agent {
             /// Opens the agent settings UI.
             #[action(deprecated_aliases = ["agent::OpenConfiguration"])]
             OpenSettings,
-            /// Opens the agent onboarding modal.
-            OpenOnboardingModal,
             /// Resets the agent onboarding state.
             ResetOnboarding,
             /// Starts a chat conversation with the agent.
@@ -983,6 +994,8 @@ pub mod agents_sidebar {
         [
             /// Moves focus to the sidebar's search/filter editor.
             FocusSidebarFilter,
+            /// Opens the modal that imports threads from external agents.
+            ImportThreads,
         ]
     );
 }

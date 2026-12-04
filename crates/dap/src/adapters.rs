@@ -102,6 +102,15 @@ pub struct TcpArguments {
     pub host: IpAddr,
     pub port: u16,
     pub timeout: Option<u64>,
+    // Child sessions need a fresh proxy connection without restarting the adapter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stdio_proxy: Option<StdioProxy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StdioProxy {
+    pub command: String,
+    pub arguments: Vec<String>,
 }
 
 impl TcpArguments {
@@ -111,6 +120,7 @@ impl TcpArguments {
             host: host.host.context("missing host")?,
             port: host.port.context("missing port")?,
             timeout: host.timeout,
+            stdio_proxy: None,
         })
     }
 
@@ -384,15 +394,7 @@ pub trait DebugAdapter: 'static + Send + Sync {
         false
     }
 
-    /// Whether this adapter ends its own parent sessions. By default the
-    /// editor shuts a parent session down as soon as its last child session
-    /// ends. An adapter that runs several programs in turn under one parent
-    /// (js-debug, for a chain like `a && b && c` in a debug terminal) has no
-    /// child for a moment between them, and would lose the parent, and the
-    /// rest of the chain, in that moment. Such an adapter returns `true` and
-    /// ends the parent itself; a parent is then only shut down with its last
-    /// child when the user stopped that child.
-    fn adapter_ends_parent_sessions(&self) -> bool {
+    fn keep_session_on_last_child_exit(&self, _config: &serde_json::Value) -> bool {
         false
     }
 
@@ -427,6 +429,10 @@ impl DebugAdapter for FakeAdapter {
 
     fn dap_schema(&self) -> serde_json::Value {
         serde_json::Value::Null
+    }
+
+    fn keep_session_on_last_child_exit(&self, config: &serde_json::Value) -> bool {
+        config.get("keepSessionOnLastChildExit") == Some(&serde_json::Value::Bool(true))
     }
 
     async fn request_kind(
@@ -466,7 +472,7 @@ impl DebugAdapter for FakeAdapter {
         task_definition: &DebugTaskDefinition,
         _: Option<PathBuf>,
         _: Option<Vec<String>>,
-        _: Option<HashMap<String, String>>,
+        env: Option<HashMap<String, String>>,
         _: &mut AsyncApp,
     ) -> Result<DebugAdapterBinary> {
         let connection = task_definition
@@ -476,13 +482,18 @@ impl DebugAdapter for FakeAdapter {
                 host: connection.host(),
                 port: connection.port.unwrap_or(17),
                 timeout: connection.timeout,
+                stdio_proxy: None,
             });
         Ok(DebugAdapterBinary {
             command: Some("command".into()),
             arguments: vec![],
             connection,
-            envs: HashMap::default(),
-            cwd: None,
+            envs: env.unwrap_or_default(),
+            cwd: task_definition
+                .config
+                .get("cwd")
+                .and_then(|cwd| cwd.as_str())
+                .map(PathBuf::from),
             request_args: StartDebuggingRequestArguments {
                 request: self.request_kind(&task_definition.config).await?,
                 configuration: task_definition.config.clone(),
