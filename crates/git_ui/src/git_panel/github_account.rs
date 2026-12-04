@@ -510,6 +510,57 @@ impl GitPanel {
             .collect();
         let repository = access.remote.full_name();
 
+        // "View: Helm, Workspace". Seeing a repository needs no push access. Disabled when the
+        // account cannot see it; not shown until Helm has fetched it.
+        let can_show = helm.read(cx).can_show_current_repository();
+        let view_buttons = (can_show || !access.can_read).then(|| {
+            let hidden_from = (!access.can_read).then(|| match &suggested {
+                Some((_, other)) => format!("{name} can't see {repository}. {other} can."),
+                None => format!("{name} can't see {repository}."),
+            });
+            let button = |id: &'static str, label: &'static str, tip: &'static str| {
+                let tip: SharedString = hidden_from.clone().map_or(tip.into(), Into::into);
+                Button::new(id, label)
+                    .style(ButtonStyle::Filled)
+                    .label_size(LabelSize::Small)
+                    .disabled(!can_show)
+                    .tooltip(Tooltip::text(tip))
+            };
+            let (show_helm, show_workspace) = (helm.downgrade(), helm.downgrade());
+            h_flex()
+                .ml_auto()
+                .flex_none()
+                .gap_1()
+                .child(
+                    Label::new("View:")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    button("github-view-helm", "Helm", "Show this repository in Helm").on_click(
+                        move |_, window, cx| {
+                            show_helm
+                                .update(cx, |helm, cx| helm.show_current_repository(window, cx))
+                                .ok();
+                        },
+                    ),
+                )
+                .child(
+                    button(
+                        "github-view-workspace",
+                        "Workspace",
+                        "Open this repository's Helm Workspace tab",
+                    )
+                    .on_click(move |_, window, cx| {
+                        show_workspace
+                            .update(cx, |helm, cx| {
+                                helm.open_current_repository_workspace(window, cx)
+                            })
+                            .ok();
+                    }),
+                )
+        });
+
         let menu_helm = helm.downgrade();
         let menu_login = login.clone();
         let edit_helm = helm.downgrade();
@@ -518,6 +569,7 @@ impl GitPanel {
             .px_2()
             .py_0p5()
             .gap_1()
+            .flex_wrap()
             .border_t_1()
             .border_color(cx.theme().colors().border_variant)
             // The account's colour, the same as in Helm and the Workspace
@@ -605,6 +657,7 @@ impl GitPanel {
                     )
                 },
             )
+            .children(view_buttons)
             .tooltip(Tooltip::text(
                 "The GitHub account this workspace uses in Helm, and the email commits are \
                  authored with. Push, pull and fetch from the git panel log in as this account.",

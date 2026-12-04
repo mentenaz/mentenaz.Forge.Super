@@ -76,7 +76,7 @@ fn check_key(login: &str, remote: &GitHubRemote) -> String {
 /// What one account may do with a repository, as far as GitHub said.
 enum Answer {
     /// It sees it; `Some(push)` when GitHub said whether it may push.
-    Visible(Option<bool>),
+    Visible(Option<bool>, Box<Repo>),
     /// 404: it cannot see it (or the repository does not exist).
     NotVisible,
     /// Anything else (offline, signed out, rate limited): unknown.
@@ -87,7 +87,9 @@ async fn ask(remote: &GitHubRemote, state: &GhState) -> Answer {
     match gh_get_repo(remote.owner.clone(), remote.name.clone(), state).await {
         Ok(repo) => Answer::Visible(
             repo.permissions
+                .as_ref()
                 .map(|permissions| permissions.allows(RepoPermission::Push)),
+            Box::new(repo),
         ),
         Err(GhError::NotFound { .. }) => Answer::NotVisible,
         Err(_) => Answer::Unknown,
@@ -98,6 +100,77 @@ impl HelmPanel {
     /// The workspace's repository access, once it has been checked.
     pub fn repo_access(&self) -> Option<&RepoAccess> {
         self.repo_access.as_ref()
+    }
+
+    /// The workspace's repository as GitHub described it to the last check, while that check is
+    /// still the one for the current account and repository.
+    fn current_repository(&self) -> Option<&Repo> {
+        let access = self.repo_access.as_ref()?;
+        let (key, repository) = self.repo_access_repository.as_ref()?;
+        let current = access.login.eq_ignore_ascii_case(&self.account)
+            && self.repo_access_key.as_ref() == Some(key)
+            && *key == check_key(&access.login, &access.remote);
+        current.then_some(repository)
+    }
+
+    /// Whether the workspace's repository can be shown ([`Self::show_current_repository`]).
+    pub fn can_show_current_repository(&self) -> bool {
+        self.current_repository().is_some()
+    }
+
+    /// Shows the page of the workspace's repository and focuses the panel.
+    pub fn show_current_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(repository) = self.current_repository().cloned() else {
+            return;
+        };
+        let already_shown = self.screen == HelmScreen::RepoDetail
+            && self
+                .selected_repo
+                .as_ref()
+                .is_some_and(|selected| selected.full_name == repository.full_name);
+        if !already_shown {
+            self.select_repo(repository, cx);
+        }
+        let workspace = self.workspace.clone();
+        // After this update: focusing the panel reads it.
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.focus_panel::<HelmPanel>(window, cx);
+                })
+                .ok();
+        });
+    }
+
+    /// Opens the Helm Workspace tab of the workspace's repository. What the panel itself shows
+    /// is left as it is.
+    pub fn open_current_repository_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repository) = self.current_repository().cloned() else {
+            return;
+        };
+        let gh_state = self.gh_state.clone();
+        let account_color = self
+            .signed_in_login()
+            .map(|login| HelmPanelSettings::get_global(cx).account_color(login));
+        let workspace = self.workspace.clone();
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    helm_workspace::open_workspace_tab(
+                        repository,
+                        gh_state,
+                        account_color,
+                        workspace,
+                        window,
+                        cx,
+                    );
+                })
+                .ok();
+        });
     }
 
     /// Follows the workspace's git repositories, so the check runs again
@@ -189,9 +262,9 @@ impl HelmPanel {
                 let gh_state = gh_state.clone();
                 on_tokio(async move { ask(&remote, &gh_state).await }).await
             };
-            let (can_read, can_push) = match own {
-                Answer::Visible(push) => (true, push),
-                Answer::NotVisible => (false, Some(false)),
+            let (can_read, can_push, repository) = match own {
+                Answer::Visible(push, repository) => (true, push, Some(repository)),
+                Answer::NotVisible => (false, Some(false), None),
                 // Nothing known: leave things as they are.
                 Answer::Unknown => return,
             };
@@ -212,7 +285,7 @@ impl HelmPanel {
                         ask(&remote, &probe).await
                     })
                     .await;
-                    if matches!(answer, Answer::Visible(Some(true))) {
+                    if matches!(answer, Answer::Visible(Some(true), _)) {
                         suggested_login = Some(other);
                         break;
                     }
@@ -240,6 +313,7 @@ impl HelmPanel {
                 }
                 this.offer_account_switch(&access, &key, cx);
                 this.repo_access = Some(access);
+                this.repo_access_repository = repository.map(|repository| (key, *repository));
                 cx.notify();
             })
             .ok();

@@ -238,6 +238,8 @@ pub struct HelmPanel {
     /// repository (see `repo_access.rs`), which account and repository that
     /// was checked for, and the checks already offered as a toast.
     repo_access: Option<RepoAccess>,
+    /// The repository the access check fetched, with the check it answers (`repo_access.rs`).
+    repo_access_repository: Option<(String, Repo)>,
     repo_access_key: Option<String>,
     repo_access_offered: repo_access::OfferedChecks,
     _git_store_subscription: Option<Subscription>,
@@ -522,6 +524,7 @@ impl HelmPanel {
                 gh_cli_picker_open: false,
                 gh_cli_login: None,
                 repo_access: None,
+                repo_access_repository: None,
                 repo_access_key: None,
                 repo_access_offered: Default::default(),
                 _git_store_subscription: None,

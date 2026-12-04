@@ -110,16 +110,13 @@ pub fn open_workspace_tab(
     let languages = workspace.app_state().languages.clone();
     let repository = repo.full_name.clone();
     let pane = workspace.active_pane().clone();
-    let existing = pane
-        .read(cx)
-        .items()
-        .find_map(|item| item.downcast::<WorkspaceTab>())
-        .filter(|tab| {
-            tab.read(cx)
-                .repo
-                .full_name
-                .eq_ignore_ascii_case(&repository)
-        });
+    // In any pane, so that a split editor does not get a second tab for the same repository.
+    let existing = workspace.items_of_type::<WorkspaceTab>(cx).find(|tab| {
+        tab.read(cx)
+            .repo
+            .full_name
+            .eq_ignore_ascii_case(&repository)
+    });
 
     if let Some(existing) = existing {
         workspace.activate_item(&existing, true, true, window, cx);
