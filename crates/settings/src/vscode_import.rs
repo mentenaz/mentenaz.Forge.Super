@@ -202,6 +202,7 @@ impl VsCodeSettings {
             call_hierarchy: None,
             file_finder: None,
             flows: None,
+            services: None,
             cockpit_panel: None,
             helm_panel: None,
             python_panel: None,
