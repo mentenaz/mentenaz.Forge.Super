@@ -232,7 +232,9 @@ pub fn deploy_context_menu(
             .and_then(|buffer| buffer.read(cx).language())
             .is_some_and(|language| language.name().as_ref() == "Markdown");
 
-        let is_node_dependency = editor
+        // No npm entries when Node support is switched off.
+        let is_node_dependency = forge_services::enabled(forge_services::Service::Node)
+            && editor
             .buffer()
             .read(cx)
             .as_singleton()

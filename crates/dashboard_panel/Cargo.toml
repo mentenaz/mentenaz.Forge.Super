@@ -16,6 +16,7 @@ cargo_backend.workspace = true
 cockpit_panel.workspace = true
 dotnet_backend.workspace = true
 dotnet_panel.workspace = true
+forge_services.workspace = true
 git.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true

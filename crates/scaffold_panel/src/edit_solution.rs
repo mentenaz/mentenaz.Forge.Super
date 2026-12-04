@@ -1227,7 +1227,9 @@ impl EditSolutionView {
                                 cx.listener(|this, _, window, cx| this.open_added_file(window, cx)),
                             )
                     }))
-                    .children(self.add.needs_install.then(|| {
+                    .children((self.add.needs_install
+                        && forge_services::enabled(forge_services::Service::Node))
+                    .then(|| {
                         Button::new("scaffold-run-install")
                             .outline()
                             .label("Run npm install")

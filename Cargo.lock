@@ -5042,6 +5042,7 @@ dependencies = [
  "cockpit_panel",
  "dotnet_backend",
  "dotnet_panel",
+ "forge_services",
  "git",
  "gpui",
  "gpui-component",
@@ -6099,6 +6100,7 @@ dependencies = [
  "emojis",
  "feature_flags",
  "file_icons",
+ "forge_services",
  "fs",
  "futures 0.3.34",
  "futures-lite 2.6.1",
@@ -7347,6 +7349,15 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "uuid",
+]
+
+[[package]]
+name = "forge_services"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "settings",
 ]
 
 [[package]]
@@ -18263,6 +18274,7 @@ dependencies = [
  "anyhow",
  "db",
  "forge-scaffold",
+ "forge_services",
  "fs",
  "futures 0.3.34",
  "gpui",
@@ -25600,6 +25612,7 @@ dependencies = [
  "feedback",
  "file_finder",
  "flows_panel",
+ "forge_services",
  "forge_trust",
  "fs",
  "futures 0.3.34",

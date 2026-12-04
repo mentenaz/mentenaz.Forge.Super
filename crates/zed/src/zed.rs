@@ -10,6 +10,7 @@ mod open_listener;
 mod open_url_modal;
 mod quick_action_bar;
 pub mod remote_debug;
+pub mod service_reload;
 pub mod telemetry_log;
 #[cfg(all(target_os = "macos", feature = "visual-tests"))]
 pub mod visual_tests;
@@ -788,6 +789,8 @@ fn show_software_emulation_warning_if_needed(
 }
 
 fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<anyhow::Result<()>> {
+    use forge_services::Service;
+
     cx.spawn_in(window, async move |workspace_handle, cx| {
         let project_panel = ProjectPanel::load(workspace_handle.clone(), cx.clone());
         let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
@@ -801,10 +804,14 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             ScriptRunnerPanel::load(workspace_handle.clone(), cx.clone());
         let processes_panel = ProcessesPanel::load(workspace_handle.clone(), cx.clone());
         let scaffold_panel = ScaffoldPanel::load(workspace_handle.clone(), cx.clone());
-        let python_panel = PythonPanel::load(workspace_handle.clone(), cx.clone());
-        let node_panel = NodePanel::load(workspace_handle.clone(), cx.clone());
-        let dotnet_panel = DotNetPanel::load(workspace_handle.clone(), cx.clone());
-        let rust_panel = rust_panel::RustPanel::load(workspace_handle.clone(), cx.clone());
+        let python_panel = forge_services::enabled(Service::Python)
+            .then(|| PythonPanel::load(workspace_handle.clone(), cx.clone()));
+        let node_panel = forge_services::enabled(Service::Node)
+            .then(|| NodePanel::load(workspace_handle.clone(), cx.clone()));
+        let dotnet_panel = forge_services::enabled(Service::DotNet)
+            .then(|| DotNetPanel::load(workspace_handle.clone(), cx.clone()));
+        let rust_panel = forge_services::enabled(Service::Rust)
+            .then(|| rust_panel::RustPanel::load(workspace_handle.clone(), cx.clone()));
         let flows_panel = FlowsPanel::load(workspace_handle.clone(), cx.clone());
         let debug_panel = DebugPanel::load(workspace_handle.clone(), cx);
 
@@ -841,8 +848,14 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
                 .await
                 .context("failed to load panel")
                 .log_err();
-            let node_panel = node_panel.await.context("failed to load panel").log_err();
-            let python_panel = python_panel.await.context("failed to load panel").log_err();
+            let node_panel = match node_panel {
+                Some(panel) => panel.await.context("failed to load panel").log_err(),
+                None => None,
+            };
+            let python_panel = match python_panel {
+                Some(panel) => panel.await.context("failed to load panel").log_err(),
+                None => None,
+            };
             let flows_panel = flows_panel.await.context("failed to load panel").log_err();
 
             if let Some(script_runner_panel) = &script_runner_panel {
@@ -916,8 +929,16 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             script_runner_dependent_panels,
             add_panel_when_ready(processes_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(scaffold_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(dotnet_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(rust_panel, workspace_handle.clone(), cx.clone()),
+            futures::future::OptionFuture::from(dotnet_panel.map(|panel| add_panel_when_ready(
+                panel,
+                workspace_handle.clone(),
+                cx.clone()
+            ))),
+            futures::future::OptionFuture::from(rust_panel.map(|panel| add_panel_when_ready(
+                panel,
+                workspace_handle.clone(),
+                cx.clone()
+            ))),
             initialize_agent_panel(workspace_handle.clone(), cx.clone()).map(|r| r.log_err()),
         );
 

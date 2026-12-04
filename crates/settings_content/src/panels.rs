@@ -19,6 +19,29 @@ pub struct SidePanelSettingsContent {
     pub dock: Option<DockSide>,
 }
 
+/// Which of Forge's language services exist. One that is off has no panel, package manager,
+/// commands, offers, scans or version selection. Changes apply after a reload.
+#[with_fallible_options]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct ServicesSettingsContent {
+    /// Node.js: the Node panel, npm manager, `npm install` offer and each project's Node version.
+    ///
+    /// Default: true
+    pub node: Option<bool>,
+    /// .NET: the .NET panel and NuGet manager.
+    ///
+    /// Default: true
+    pub dotnet: Option<bool>,
+    /// Python: the Python panel, package manager and each project's Python version.
+    ///
+    /// Default: true
+    pub python: Option<bool>,
+    /// Rust: the Rust panel and Cargo manager.
+    ///
+    /// Default: true
+    pub rust: Option<bool>,
+}
+
 /// Settings for the Helm (GitHub) panel.
 #[with_fallible_options]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]

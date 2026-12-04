@@ -377,6 +377,8 @@ fn sync_gpui_component_theme(cx: &mut App) {
 }
 
 fn main() {
+    use forge_services::Service;
+
     STARTUP_TIME.get_or_init(|| Instant::now());
 
     // If this process was re-executed as a Linux sandbox helper, run that mode
@@ -966,21 +968,32 @@ fn main() {
         sync_gpui_component_theme(cx);
         cx.observe_global::<SettingsStore>(|cx| sync_gpui_component_theme(cx))
             .detach();
+        // Which language services this run has; before any of them starts.
+        forge_services::init(cx);
+        zed::service_reload::init(cx);
         cockpit_panel::init(cx);
         helm_panel::init(cx);
         database_panel::init(cx);
-        npm_bootstrap::init(cx);
         script_runner_panel::init(cx);
         processes_panel::init(cx);
         scaffold_panel::init(cx);
-        python_panel::init(cx);
-        python_manager_panel::init(cx);
-        node_panel::init(cx);
-        npm_manager_panel::init(cx);
-        dotnet_panel::init(cx);
-        rust_panel::init(cx);
-        cargo_manager_panel::init(cx);
-        nuget_manager_panel::init(cx);
+        if forge_services::enabled(Service::Python) {
+            python_panel::init(cx);
+            python_manager_panel::init(cx);
+        }
+        if forge_services::enabled(Service::Node) {
+            npm_bootstrap::init(cx);
+            node_panel::init(cx);
+            npm_manager_panel::init(cx);
+        }
+        if forge_services::enabled(Service::DotNet) {
+            dotnet_panel::init(cx);
+            nuget_manager_panel::init(cx);
+        }
+        if forge_services::enabled(Service::Rust) {
+            rust_panel::init(cx);
+            cargo_manager_panel::init(cx);
+        }
         flows_panel::init(cx);
         designer_panel::init(cx);
         dashboard_panel::init(cx);

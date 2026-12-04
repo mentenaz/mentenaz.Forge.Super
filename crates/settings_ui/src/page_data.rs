@@ -7208,6 +7208,69 @@ fn panels_page() -> SettingsPage {
         ]
     }
 
+    // Whether each of Forge's language services exists at all.
+    fn services_section() -> [SettingsPageItem; 5] {
+        [
+            SettingsPageItem::SectionHeader("Language Services"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Node Support",
+                description: "Adds the Node panel, the npm manager, the npm install offer, Node on the Dashboard, and each project's Node version (such as from .nvmrc) in terminals and tasks. When off, none of this exists: no commands, scans or Dashboard section, and terminals use the Node installed on your system. Zed's own language features keep working. Applies after a reload.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("services.node"),
+                    pick: |settings_content| settings_content.services.as_ref()?.node.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.services.get_or_insert_default().node = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: ".NET Support",
+                description: "Adds the .NET panel, the NuGet manager and .NET on the Dashboard. When off, none of this exists: no commands, scans or Dashboard section. Zed's own language features keep working. Applies after a reload.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("services.dotnet"),
+                    pick: |settings_content| settings_content.services.as_ref()?.dotnet.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.services.get_or_insert_default().dotnet = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Python Support",
+                description: "Adds the Python panel, the Python package manager, Python on the Dashboard, and Forge's chosen Python version in terminals and tasks. When off, none of this exists: no commands, scans or Dashboard section, and terminals use the Python installed on your system. Zed's own language features and virtual environment activation keep working. Applies after a reload.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("services.python"),
+                    pick: |settings_content| settings_content.services.as_ref()?.python.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.services.get_or_insert_default().python = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Rust Support",
+                description: "Adds the Rust panel, the Cargo manager and Rust on the Dashboard. When off, none of this exists: no commands, scans or Dashboard section. Zed's own language features keep working. Applies after a reload.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("services.rust"),
+                    pick: |settings_content| settings_content.services.as_ref()?.rust.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.services.get_or_insert_default().rust = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     fn panel_order_section() -> [SettingsPageItem; 2] {
         [
             SettingsPageItem::SectionHeader("Panel Order"),
@@ -7284,6 +7347,7 @@ fn panels_page() -> SettingsPage {
     SettingsPage {
         title: "Panels",
         items: concat_sections![
+            services_section(),
             panel_order_section(),
             project_panel_section(),
             terminal_panel_section(),

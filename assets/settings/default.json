@@ -1102,6 +1102,15 @@
     // one account, that account is used.
     "default_account": null,
   },
+  // Forge's language services. One that is switched off does not exist: no panel, package
+  // manager, commands, offers, Dashboard section, scans or version selection. Zed's own language
+  // support is not affected. A change applies after a reload.
+  "services": {
+    "node": true,
+    "dotnet": true,
+    "python": true,
+    "rust": true,
+  },
   "python_panel": {
     // Whether to show the Python panel button in the status bar.
     "button": true,

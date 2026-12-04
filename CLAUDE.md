@@ -60,6 +60,14 @@ Restricted Mode for that reason, and Forge's panels must too. Two parts:
   scans on its own calls `forge_trust::on_trust_changed` to scan again once the
   project is trusted. Add a new panel that runs project tooling to that list.
 
+# Language services can be switched off
+
+`"services"` in settings (Node, .NET, Python, Rust) decides whether a service exists at all.
+A service that is off has no panel, package manager, commands, offers, Dashboard section, scans or
+version selection. The choice is fixed at startup (`forge_services::init`) and applies after a
+reload. Anything new that belongs to a service must ask `forge_services::enabled` or be started from
+that service's block in `zed/src/main.rs`.
+
 # Panels: every root fills the dock
 
 The dock draws a panel through a cached view, so a root element with no

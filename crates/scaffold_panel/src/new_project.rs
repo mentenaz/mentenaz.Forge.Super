@@ -725,7 +725,8 @@ impl NewProjectView {
             .as_ref()
             .and_then(|requires| requires.node.as_ref())
             .is_some();
-        if !needs_node {
+        // With Node support off the machine's Node is not looked at.
+        if !needs_node || !forge_services::enabled(forge_services::Service::Node) {
             self.node = NodeNotice::Idle;
             return;
         }

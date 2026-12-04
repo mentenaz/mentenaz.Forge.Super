@@ -46,6 +46,7 @@ use gpui_component::{
     v_flex,
 };
 use node_panel::NodePanel;
+use forge_services::Service;
 use npm_backend::NpmAuditVuln;
 use python_backend::PyPiVulnerability;
 use python_panel::PythonPanel;
@@ -569,13 +570,16 @@ impl Render for DashboardPanel {
                     .child("Dashboard"),
             );
 
-        let body = v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_3()
-            .p_3()
-            .child(self.render_runtimes(&theme, cx))
-            .child(self.render_security(&theme, cx))
+        let mut body = v_flex().w_full().min_w_0().gap_3().p_3();
+        // With every language service off there are no runtimes to report on.
+        if [Service::Node, Service::Python, Service::DotNet, Service::Rust]
+            .into_iter()
+            .any(forge_services::enabled)
+        {
+            body = body.child(self.render_runtimes(&theme, cx));
+            body = body.child(self.render_security(&theme, cx));
+        }
+        let body = body
             .child(self.render_git(&theme, cx))
             .child(self.render_system(&theme));
 
@@ -608,65 +612,73 @@ impl DashboardPanel {
     ) -> impl IntoElement {
         let mut rows = v_flex().w_full().gap_2();
 
-        rows = rows.child(self.runtime_row(
-            theme,
-            "Node",
-            "project",
-            self.node_panel.as_ref().map(|p| p.read(cx)).map(|p| {
-                (
-                    p.node_version().map(str::to_string),
-                    p.detected_projects().len(),
-                    p.outdated_count(),
-                    // `None` until the audit has run: "not scanned" must not
-                    // read as zero.
-                    p.vulnerable_findings().map(|findings| findings.len()),
-                )
-            }),
-        ));
-        rows = rows.child(self.runtime_row(
-            theme,
-            "Python",
-            "project",
-            self.python_panel.as_ref().map(|p| p.read(cx)).map(|p| {
-                (
-                    p.python_version().map(str::to_string),
-                    p.detected_projects().len(),
-                    p.outdated_count(),
-                    // Python's scan is on demand, so nothing has been found
-                    // until one has run.
-                    p.vulnerabilities_scanned().then(|| p.vulnerable_count()),
-                )
-            }),
-        ));
-        rows = rows.child(self.runtime_row(
-            theme,
-            ".NET",
-            "project",
-            self.dotnet_panel.as_ref().map(|p| p.read(cx)).map(|p| {
-                (
-                    p.dotnet_version().map(str::to_string),
-                    p.detected_projects().len(),
-                    p.outdated_count(),
-                    p.vulnerable_findings().map(|findings| findings.len()),
-                )
-            }),
-        ));
+        if forge_services::enabled(Service::Node) {
+            rows = rows.child(self.runtime_row(
+                theme,
+                "Node",
+                "project",
+                self.node_panel.as_ref().map(|p| p.read(cx)).map(|p| {
+                    (
+                        p.node_version().map(str::to_string),
+                        p.detected_projects().len(),
+                        p.outdated_count(),
+                        // `None` until the audit has run: "not scanned" must not
+                        // read as zero.
+                        p.vulnerable_findings().map(|findings| findings.len()),
+                    )
+                }),
+            ));
+        }
+        if forge_services::enabled(Service::Python) {
+            rows = rows.child(self.runtime_row(
+                theme,
+                "Python",
+                "project",
+                self.python_panel.as_ref().map(|p| p.read(cx)).map(|p| {
+                    (
+                        p.python_version().map(str::to_string),
+                        p.detected_projects().len(),
+                        p.outdated_count(),
+                        // Python's scan is on demand, so nothing has been found
+                        // until one has run.
+                        p.vulnerabilities_scanned().then(|| p.vulnerable_count()),
+                    )
+                }),
+            ));
+        }
+        if forge_services::enabled(Service::DotNet) {
+            rows = rows.child(self.runtime_row(
+                theme,
+                ".NET",
+                "project",
+                self.dotnet_panel.as_ref().map(|p| p.read(cx)).map(|p| {
+                    (
+                        p.dotnet_version().map(str::to_string),
+                        p.detected_projects().len(),
+                        p.outdated_count(),
+                        p.vulnerable_findings().map(|findings| findings.len()),
+                    )
+                }),
+            ));
+        }
 
-        rows = rows.child(self.runtime_row(
-            theme,
-            "Rust",
-            "crate",
-            self.rust_panel.as_ref().map(|p| p.read(cx)).map(|p| {
-                (
-                    p.rustc_version().map(str::to_string),
-                    p.crate_count(),
-                    p.outdated_count(),
-                    // `None` until a scan has finished: Rust's scan is on
-                    // demand, and "not scanned" must not read as zero.
-                    p.vulnerability_count(),
-                )
-            }),
-        ));
+        if forge_services::enabled(Service::Rust) {
+            rows = rows.child(self.runtime_row(
+                theme,
+                "Rust",
+                "crate",
+                self.rust_panel.as_ref().map(|p| p.read(cx)).map(|p| {
+                    (
+                        p.rustc_version().map(str::to_string),
+                        p.crate_count(),
+                        p.outdated_count(),
+                        // `None` until a scan has finished: Rust's scan is on
+                        // demand, and "not scanned" must not read as zero.
+                        p.vulnerability_count(),
+                    )
+                }),
+            ));
+        }
 
         section(theme, "Runtimes", rows)
     }
@@ -765,14 +777,22 @@ impl DashboardPanel {
                 }
             }));
 
-        let body = v_flex()
+        let mut body = v_flex()
             .w_full()
             .gap_2()
-            .child(h_flex().w_full().justify_end().child(scan_all))
-            .child(self.security_node_card(theme, cx))
-            .child(self.security_python_card(theme, cx))
-            .child(self.security_dotnet_card(theme, cx))
-            .child(self.security_rust_card(theme, cx));
+            .child(h_flex().w_full().justify_end().child(scan_all));
+        if forge_services::enabled(Service::Node) {
+            body = body.child(self.security_node_card(theme, cx));
+        }
+        if forge_services::enabled(Service::Python) {
+            body = body.child(self.security_python_card(theme, cx));
+        }
+        if forge_services::enabled(Service::DotNet) {
+            body = body.child(self.security_dotnet_card(theme, cx));
+        }
+        if forge_services::enabled(Service::Rust) {
+            body = body.child(self.security_rust_card(theme, cx));
+        }
 
         section(theme, "Security", body)
     }

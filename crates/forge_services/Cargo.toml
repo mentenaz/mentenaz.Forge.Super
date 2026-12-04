@@ -1,0 +1,19 @@
+[package]
+name = "forge_services"
+description = "Which of Forge's language services (Node, .NET, Python, Rust) this run of the app has, from the `services` settings."
+license = "GPL-3.0-or-later"
+edition.workspace = true
+version = "0.1.0"
+publish = false
+
+[lib]
+path = "src/forge_services.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+log.workspace = true
+settings.workspace = true
+
+[lints]
+workspace = true

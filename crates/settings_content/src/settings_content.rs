@@ -203,6 +203,9 @@ pub struct SettingsContent {
     /// Settings for the workflow designer and dashboard.
     pub flows: Option<FlowsSettingsContent>,
 
+    /// Which of Forge's language services exist.
+    pub services: Option<ServicesSettingsContent>,
+
     pub cockpit_panel: Option<SidePanelSettingsContent>,
     pub helm_panel: Option<HelmPanelSettingsContent>,
     pub python_panel: Option<SidePanelSettingsContent>,
