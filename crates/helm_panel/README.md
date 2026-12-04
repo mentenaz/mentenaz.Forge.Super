@@ -125,6 +125,10 @@ you can always edit, close and reopen). Reading, commenting and creating a
 pull request need none of these. When GitHub does not say what the account may
 do, nothing is disabled.
 
+A repository under a personal account has no selectable roles: collaborators
+get write access, so their role is shown without a menu and **Add
+collaborator** offers no choice. The owner cannot be changed or removed.
+
 ### Editing a repository
 
 The settings icon on a repository ("Edit repository") opens a dialog for its name, description, homepage,

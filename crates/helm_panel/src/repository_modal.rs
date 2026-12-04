@@ -582,17 +582,29 @@ impl Render for HelmRepositoryModal {
                     ),
                 )
                 .into_any_element(),
-            HelmModalKind::AddCollaborator => v_form()
-                .child(field().label("Username").child(Input::new(&self.username)))
-                .child(field().label("Permission").child(Button::new("helm-modal-permission")
-                        .outline()
-                        .label(COLLABORATOR_PERMISSIONS[self.permission])
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.permission =
-                                (this.permission + 1) % COLLABORATOR_PERMISSIONS.len();
-                            cx.notify();
-                        }))))
-                .into_any_element(),
+            HelmModalKind::AddCollaborator => {
+                // A personal repository has nothing to choose.
+                let personal = parent.read(cx).is_personal_repository();
+                v_form()
+                    .child(field().label("Username").child(Input::new(&self.username)))
+                    .child(if personal {
+                        field()
+                            .label("Permission")
+                            .child(div().text_sm().text_color(muted).child(PERSONAL_ROLES))
+                    } else {
+                        field().label("Permission").child(
+                            Button::new("helm-modal-permission")
+                                .outline()
+                                .label(role_label(COLLABORATOR_PERMISSIONS[self.permission]).to_string())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.permission =
+                                        (this.permission + 1) % COLLABORATOR_PERMISSIONS.len();
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            }
             HelmModalKind::RemoveCollaborator(login) => v_flex()
                 .gap_2()
                 .child(div().text_color(foreground).child(format!(
@@ -880,7 +892,11 @@ impl Render for HelmRepositoryModal {
                 .collect::<Vec<_>>();
             let organization = this.organization.read(cx).value().trim().to_string();
             let username = this.username.read(cx).value().trim().to_string();
-            let permission = COLLABORATOR_PERMISSIONS[this.permission].to_string();
+            let permission = if parent.read(cx).is_personal_repository() {
+                "push".to_string()
+            } else {
+                COLLABORATOR_PERMISSIONS[this.permission].to_string()
+            };
             let private = this.private;
             let has_issues = this.has_issues;
             let has_wiki = this.has_wiki;

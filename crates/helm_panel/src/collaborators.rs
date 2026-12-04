@@ -137,9 +137,16 @@ pub(super) fn collaborator_row(
     let login = collab.login.clone();
     let role_name = collab.role_name.clone();
     let collab_id = collab.id;
-    let denied = panel
-        .upgrade()
-        .and_then(|panel| panel.read(cx).denied(Need::Admin));
+    // Why the role cannot be changed, and why the collaborator cannot be removed.
+    let (role_locked, remove_locked) = panel.upgrade().map_or((None, None), |panel| {
+        let panel = panel.read(cx);
+        let denied = panel.denied(Need::Admin);
+        let owner = panel
+            .is_repository_owner(&collab.login)
+            .then_some(OWNER_ACCESS);
+        let personal = panel.is_personal_repository().then_some(PERSONAL_ROLES);
+        (denied.or(owner).or(personal), denied.or(owner))
+    });
     let panel = panel.clone();
 
     ListItem::new(("helm-collaborator", ix))
@@ -159,9 +166,9 @@ pub(super) fn collaborator_row(
             let role = Button::new(("helm-collaborator-role", collab_id))
                 .ghost()
                 .xsmall()
-                .label(role_name.clone());
-            // Without the access to change it, the role is shown without its menu.
-            let role = match denied {
+                .label(role_label(&role_name).to_string());
+            // A role that cannot be changed is shown without its menu.
+            let role = match role_locked {
                 Some(reason) => role.disabled(true).tooltip(reason).into_any_element(),
                 None => role
                     .dropdown_menu(move |menu, _, _| {
@@ -169,7 +176,7 @@ pub(super) fn collaborator_row(
                             let role_panel = role_panel.clone();
                             let role_login = role_login.clone();
                             let perm = perm.to_string();
-                            menu.item(PopupMenuItem::new(perm.clone()).on_click(
+                            menu.item(PopupMenuItem::new(role_label(&perm).to_string()).on_click(
                                 move |_, window, cx| {
                                     role_panel
                                         .update(cx, |this, cx| {
@@ -193,8 +200,8 @@ pub(super) fn collaborator_row(
                     .ghost()
                     .xsmall()
                     .icon(IconName::Delete)
-                    .disabled(denied.is_some())
-                    .tooltip(denied.unwrap_or("Remove collaborator"))
+                    .disabled(remove_locked.is_some())
+                    .tooltip(remove_locked.unwrap_or("Remove collaborator"))
                     .on_click(move |_, window, cx| {
                         remove_panel
                             .update(cx, |this, cx| {

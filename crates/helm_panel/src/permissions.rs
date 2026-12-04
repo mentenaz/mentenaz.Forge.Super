@@ -35,6 +35,24 @@ impl Need {
     }
 }
 
+/// Under a personal account a repository has its owner and collaborators with write access;
+/// the other roles exist only in organisations, and GitHub refuses a change to them.
+pub(super) const PERSONAL_ROLES: &str = "Personal repositories give collaborators write access";
+pub(super) const OWNER_ACCESS: &str = "The owner's access can't be changed";
+
+/// A role as GitHub's website names it. The API takes `pull` and `push` but reports `read` and
+/// `write`; an organisation's own role names are left as they are.
+pub(super) fn role_label(role: &str) -> &str {
+    match role {
+        "pull" | "read" => "Read",
+        "triage" => "Triage",
+        "push" | "write" => "Write",
+        "maintain" => "Maintain",
+        "admin" => "Admin",
+        other => other,
+    }
+}
+
 /// Whether the permissions are known and fall short of `need`.
 fn lacks(permissions: Option<&RepoPermissions>, need: Need) -> bool {
     let Some(p) = permissions else {
@@ -74,6 +92,20 @@ impl HelmPanel {
     pub(super) fn denied(&self, need: Need) -> Option<&'static str> {
         let permissions = self.selected_repo.as_ref()?.permissions.as_ref();
         lacks(permissions, need).then(|| need.reason())
+    }
+
+    /// Whether the repository in view belongs to a person rather than an organisation. `false`
+    /// when GitHub did not say.
+    pub(super) fn is_personal_repository(&self) -> bool {
+        self.selected_repo
+            .as_ref()
+            .is_some_and(|repo| repo.owner.kind.as_deref() == Some("User"))
+    }
+
+    pub(super) fn is_repository_owner(&self, login: &str) -> bool {
+        self.selected_repo
+            .as_ref()
+            .is_some_and(|repo| repo.owner.login.eq_ignore_ascii_case(login))
     }
 
     /// As [`Self::denied`], for an action on `pull` that its author may always take.
@@ -128,6 +160,20 @@ mod tests {
         for need in NEEDS {
             assert!(!lacks(None, need));
             assert!(!lacks(Some(&RepoPermissions::default()), need));
+        }
+    }
+
+    #[test]
+    fn roles_are_named_as_on_the_website() {
+        for (api, shown) in [
+            ("pull", "Read"),
+            ("read", "Read"),
+            ("push", "Write"),
+            ("write", "Write"),
+            ("admin", "Admin"),
+            ("security-lead", "security-lead"),
+        ] {
+            assert_eq!(role_label(api), shown);
         }
     }
 

@@ -41,6 +41,9 @@ impl RequestLimiter {
 pub struct Owner {
     pub login: String,
     pub id: u64,
+    /// "User" or "Organization", when GitHub says.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
 }
 
 /// A repository capability reported by GitHub.
