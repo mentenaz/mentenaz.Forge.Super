@@ -147,6 +147,10 @@ impl HelmPanel {
                     .xsmall()
                     .icon(IconName::Plus)
                     .label("New release")
+                    .disabled(self.denied(Need::Push).is_some())
+                    .when_some(self.denied(Need::Push), |button, reason| {
+                        button.tooltip(reason)
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_create_release_dialog(window, cx)
                     })),

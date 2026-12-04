@@ -533,6 +533,10 @@ impl HelmPanel {
         };
         let url = pr.html_url.clone();
         let number = pr.number;
+        // Its author may edit, close and reopen it; merging always needs write access.
+        let edit_denied = self.denied_on_pull(&pr, Need::Push);
+        let state_denied = self.denied_on_pull(&pr, Need::Triage);
+        let merge_denied = self.denied(Need::Push);
 
         v_flex()
             .child(
@@ -590,6 +594,10 @@ impl HelmPanel {
                                             .outline()
                                             .xsmall()
                                             .label("Edit")
+                                            .disabled(edit_denied.is_some())
+                                            .when_some(edit_denied, |button, reason| {
+                                                button.tooltip(reason)
+                                            })
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_edit_pull_dialog(window, cx)
                                             })),
@@ -599,6 +607,10 @@ impl HelmPanel {
                                             .outline()
                                             .xsmall()
                                             .label("Close")
+                                            .disabled(state_denied.is_some())
+                                            .when_some(state_denied, |button, reason| {
+                                                button.tooltip(reason)
+                                            })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.set_pull_open(number, false, cx)
                                             })),
@@ -608,7 +620,13 @@ impl HelmPanel {
                                             .primary()
                                             .xsmall()
                                             .label("Merge…")
-                                            .disabled(!matches!(gate, MergeGate::Ready(_)))
+                                            .disabled(
+                                                merge_denied.is_some()
+                                                    || !matches!(gate, MergeGate::Ready(_)),
+                                            )
+                                            .when_some(merge_denied, |button, reason| {
+                                                button.tooltip(reason)
+                                            })
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_merge_dialog(window, cx)
                                             })),
@@ -620,6 +638,10 @@ impl HelmPanel {
                                             .outline()
                                             .xsmall()
                                             .label("Reopen")
+                                            .disabled(state_denied.is_some())
+                                            .when_some(state_denied, |button, reason| {
+                                                button.tooltip(reason)
+                                            })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.set_pull_open(number, true, cx)
                                             })),

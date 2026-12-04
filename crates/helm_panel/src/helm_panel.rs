@@ -25,6 +25,7 @@ mod lists;
 mod loading;
 mod navigation;
 mod orgs;
+mod permissions;
 mod profile;
 mod pulls;
 mod releases_packages;
@@ -69,6 +70,7 @@ use serde_json::json;
 
 use accounts::{HelmAccountEvent, HelmAccounts};
 use attach::{CreateRepoAttach, DEFAULT_COMMIT_MESSAGE};
+use permissions::Need;
 use changes::*;
 use collaborators::*;
 pub use commit_identity::CommitIdentity;

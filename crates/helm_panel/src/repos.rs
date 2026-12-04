@@ -390,7 +390,8 @@ impl HelmPanel {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Settings)
-                            .tooltip("Edit repository")
+                            .disabled(self.denied(Need::Maintain).is_some())
+                            .tooltip(self.denied(Need::Maintain).unwrap_or("Edit repository"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_edit_repo_dialog(window, cx)
                             })),
@@ -515,6 +516,13 @@ impl HelmPanel {
 
     /// Opens one of the repository's sections and starts loading it.
     pub(super) fn open_repo_section(&mut self, screen: HelmScreen, cx: &mut Context<Self>) {
+        // Its row is disabled; this is for `enter` on it.
+        if section_need(screen)
+            .and_then(|need| self.denied(need))
+            .is_some()
+        {
+            return;
+        }
         self.navigate_to(screen, cx);
         match screen {
             HelmScreen::Branches => self.load_branches(cx),
@@ -569,16 +577,30 @@ pub(super) fn repo_sections() -> [(HelmScreen, IconName, &'static str); 12] {
     ]
 }
 
-/// One row of a repository's sections.
+/// What a section needs beyond seeing the repository.
+pub(super) fn section_need(screen: HelmScreen) -> Option<Need> {
+    match screen {
+        HelmScreen::Collaborators | HelmScreen::Traffic => Some(Need::Push),
+        _ => None,
+    }
+}
+
+/// One row of a repository's sections. `denied` is why the account may not open it.
 pub(super) fn repo_section_row(
     ix: usize,
     icon: IconName,
     label: &'static str,
+    denied: Option<&'static str>,
     cx: &App,
 ) -> ListItem {
-    let foreground = cx.theme().foreground;
     let muted_foreground = cx.theme().muted_foreground;
+    let foreground = if denied.is_some() {
+        muted_foreground.opacity(0.6)
+    } else {
+        cx.theme().foreground
+    };
     ListItem::new(("helm-repo-section", ix))
+        .disabled(denied.is_some())
         .child(
             h_flex()
                 .items_center()
@@ -586,10 +608,17 @@ pub(super) fn repo_section_row(
                 .child(Icon::new(icon).xsmall().text_color(muted_foreground))
                 .child(div().text_color(foreground).child(label)),
         )
-        .suffix(move |_, _| {
-            Icon::new(IconName::ChevronRight)
+        .suffix(move |_, _| match denied {
+            // Said in the row itself, where it is seen without hovering.
+            Some(reason) => div()
+                .text_xs()
+                .text_color(muted_foreground)
+                .child(reason.trim_end_matches(" to this repository").to_string())
+                .into_any_element(),
+            None => Icon::new(IconName::ChevronRight)
                 .xsmall()
                 .text_color(muted_foreground)
+                .into_any_element(),
         })
 }
 

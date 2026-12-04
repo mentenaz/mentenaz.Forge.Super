@@ -75,6 +75,10 @@ impl HelmPanel {
                     .xsmall()
                     .icon(IconName::Plus)
                     .label("Add collaborator")
+                    .disabled(self.denied(Need::Admin).is_some())
+                    .when_some(self.denied(Need::Admin), |button, reason| {
+                        button.tooltip(reason)
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_add_collaborator_dialog(window, cx)
                     })),
@@ -133,6 +137,9 @@ pub(super) fn collaborator_row(
     let login = collab.login.clone();
     let role_name = collab.role_name.clone();
     let collab_id = collab.id;
+    let denied = panel
+        .upgrade()
+        .and_then(|panel| panel.read(cx).denied(Need::Admin));
     let panel = panel.clone();
 
     ListItem::new(("helm-collaborator", ix))
@@ -149,53 +156,56 @@ pub(super) fn collaborator_row(
             let remove_panel = panel.clone();
             let remove_login = login.clone();
 
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    Button::new(("helm-collaborator-role", collab_id))
-                        .ghost()
-                        .xsmall()
-                        .label(role_name.clone())
-                        .dropdown_menu(move |menu, _, _| {
-                            COLLABORATOR_PERMISSIONS.iter().fold(menu, |menu, perm| {
-                                let role_panel = role_panel.clone();
-                                let role_login = role_login.clone();
-                                let perm = perm.to_string();
-                                menu.item(PopupMenuItem::new(perm.clone()).on_click(
-                                    move |_, window, cx| {
-                                        role_panel
-                                            .update(cx, |this, cx| {
-                                                this.handle_set_collaborator_permission(
-                                                    role_login.clone(),
-                                                    perm.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .ok();
-                                    },
-                                ))
+            let role = Button::new(("helm-collaborator-role", collab_id))
+                .ghost()
+                .xsmall()
+                .label(role_name.clone());
+            // Without the access to change it, the role is shown without its menu.
+            let role = match denied {
+                Some(reason) => role.disabled(true).tooltip(reason).into_any_element(),
+                None => role
+                    .dropdown_menu(move |menu, _, _| {
+                        COLLABORATOR_PERMISSIONS.iter().fold(menu, |menu, perm| {
+                            let role_panel = role_panel.clone();
+                            let role_login = role_login.clone();
+                            let perm = perm.to_string();
+                            menu.item(PopupMenuItem::new(perm.clone()).on_click(
+                                move |_, window, cx| {
+                                    role_panel
+                                        .update(cx, |this, cx| {
+                                            this.handle_set_collaborator_permission(
+                                                role_login.clone(),
+                                                perm.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                },
+                            ))
+                        })
+                    })
+                    .into_any_element(),
+            };
+
+            h_flex().items_center().gap_2().child(role).child(
+                Button::new(("helm-collaborator-remove", collab_id))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Delete)
+                    .disabled(denied.is_some())
+                    .tooltip(denied.unwrap_or("Remove collaborator"))
+                    .on_click(move |_, window, cx| {
+                        remove_panel
+                            .update(cx, |this, cx| {
+                                this.open_remove_collaborator_confirm(
+                                    remove_login.clone(),
+                                    window,
+                                    cx,
+                                );
                             })
-                        }),
-                )
-                .child(
-                    Button::new(("helm-collaborator-remove", collab_id))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Delete)
-                        .tooltip("Remove collaborator")
-                        .on_click(move |_, window, cx| {
-                            remove_panel
-                                .update(cx, |this, cx| {
-                                    this.open_remove_collaborator_confirm(
-                                        remove_login.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })
-                                .ok();
-                        }),
-                )
+                            .ok();
+                    }),
+            )
         })
 }

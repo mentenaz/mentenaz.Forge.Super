@@ -114,6 +114,17 @@ Inside a repository:
 Repository settings and topics can be edited, and other users' profiles
 viewed.
 
+### What your access allows
+
+Actions your account may not use on the repository in view are disabled, with
+the reason: **Edit repository** needs maintain or admin; adding, removing and
+changing collaborators needs admin; the **Collaborators** and **Traffic**
+sections, **New release** and **Merge** need write; editing someone else's
+pull request needs write, and closing or reopening it needs triage (your own
+you can always edit, close and reopen). Reading, commenting and creating a
+pull request need none of these. When GitHub does not say what the account may
+do, nothing is disabled.
+
 ### Editing a repository
 
 The settings icon on a repository ("Edit repository") opens a dialog for its name, description, homepage,

@@ -118,9 +118,10 @@ pub(super) fn repo_sections_list(window: &mut Window, cx: &mut Context<HelmPanel
     ListView::sectioned(
         Vec::new(),
         |_, _| repos::repo_sections().len(),
-        |_, ix, cx| {
-            let (_, icon, label) = repos::repo_sections().into_iter().nth(ix.row)?;
-            Some(repos::repo_section_row(ix.row, icon, label, cx))
+        |panel, ix, cx| {
+            let (screen, icon, label) = repos::repo_sections().into_iter().nth(ix.row)?;
+            let denied = repos::section_need(screen).and_then(|need| panel.denied(need));
+            Some(repos::repo_section_row(ix.row, icon, label, denied, cx))
         },
         |this, ix, _, cx| {
             if let Some((screen, _, _)) = repos::repo_sections().into_iter().nth(ix.row) {
