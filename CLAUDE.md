@@ -170,15 +170,24 @@ the latest `dev-v*` tag, and a message of the form
 - The Intel `.dmg` has its own workflow too, `build_macos_intel`, started by the same tag with
   a 300 minute limit and the same attach step. It is separate on purpose: if it fails or times
   out nothing else is affected, the release just has no Intel image (it was cancelled at about
-  three hours on dev-v62 and dev-v63 under the old limit). The website homepage hides file
-  names with `x86_64`, so the Intel image is only on the GitHub release page. Run it by hand:
+  three hours on dev-v62 and dev-v63 under the old limit). The website's homepage lists it as
+  its own "macOS (Intel)" button, so its website sync step matters. Run it by hand:
   `gh workflow run build_macos_intel.yml --ref main -f tag=dev-vN`.
 - GitHub often cancels the macOS jobs after 15 minutes with "not acquired by
   Runner" (no free Apple runner). That is not a build error: once the whole
   run has finished, re-run just those with `gh run rerun <id> --failed`.
   `script/bundle-mac -c` (workflow input `macos_check_only`) only type-checks,
   which finds macOS-only compile errors much faster than a full bundle.
-- A new tag push cancels a `build_installers` run still in progress, so
-  wait for it to finish first. Pushes to `main` alone do not start a build.
+- A new tag no longer cancels a `build_installers` run for a different tag: the concurrency
+  group is per tag (`build_installers-${{ github.ref_name }}`). Re-pushing the same tag still
+  replaces that tag's earlier run. Pushes to `main` alone do not start a build.
+- `prepare` rejects a tag that is not `dev-v<digits>` before any runner starts, so a typo
+  fails in seconds instead of after a full Windows/Linux build and two Mac builds. The
+  website's `/api/releases/sync` accepts only `dev-v<digits>` too.
+- Known but deferred: the website's `/api/releases/sync` clears `is_latest` and replaces a
+  release's assets before writing, so a failed write can blank the homepage's downloads, and
+  the two Mac syncs can interleave. Narrow window; no release has failed this way. If one
+  does, merge assets by `(release_id, filename)` with a unique index — do not merge the Mac
+  workflows into `build_installers`.
 - Pushing needs the `mentenaz` GitHub account active (`gh auth switch -u
   mentenaz`); the work account gets a 403.

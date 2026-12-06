@@ -84,8 +84,11 @@ env:
 permissions:
   contents: write
 
+# One run per ref, not one per workflow: a second tag must never cancel the release
+# that is already building (its Mac runs would keep going for hours against a release
+# that never appeared). Re-pushing the same tag still replaces that tag's earlier run.
 concurrency:
-  group: ${{ github.workflow }}
+  group: build_installers-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -108,6 +111,17 @@ jobs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       build_number: ${{ steps.resolve.outputs.build_number }}
     steps:
+      # The tag becomes a version number and a shell value: accept only the shape of a
+      # release tag. A typo has to fail here, before a Windows, Linux or Mac runner is
+      # spent on a release the website would reject.
+      - name: Check the tag
+        if: github.event_name == 'push'
+        run: |
+          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^dev-v[0-9]+$'; then
+            echo "::error::'$GITHUB_REF_NAME' is not a release tag like dev-v67."
+            exit 1
+          fi
+
       - name: Resolve build parameters
         id: resolve
         shell: bash

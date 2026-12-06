@@ -20,8 +20,8 @@
 # available as this run's artifact either way, and a run by hand for the same tag
 # attaches it again.
 #
-# The website's homepage does not list Intel disk images (it filters file names that
-# contain x86_64); the file is on the GitHub release page.
+# The website's homepage lists this file as its own "macOS (Intel)" button, next to the
+# Apple Silicon one, so its website sync matters: it records this .dmg on the site too.
 name: build_macos_intel
 
 on:

@@ -245,6 +245,28 @@ Restricted Mode for that reason, and Forge's panels must too. Two parts:
   scans on its own calls `forge_trust::on_trust_changed` to scan again once the
   project is trusted. Add a new panel that runs project tooling to that list.
 
+# Release workflows: separate on purpose
+
+All release workflows start on a `dev-v*` tag: `build_installers` (Windows/Linux and the
+GitHub Release), `build_macos` (aarch64 `.dmg`) and `build_macos_intel` (x86_64 `.dmg`).
+Do not merge the Mac builds into `build_installers`: Apple runners are scarce, a Mac build
+takes 1.5–5 hours, and a Mac failure must not touch the release.
+
+- `build_installers` concurrency is keyed per tag (`build_installers-${{ github.ref_name }}`),
+  not `${{ github.workflow }}`. The old shared group let a second tag cancel the first
+  release mid-build while both Mac runs kept going for hours against a release that never
+  appeared.
+- `prepare` rejects a tag that is not `dev-v<digits>` before any runner starts. Without it,
+  a typo costs a full Windows/Linux build plus two Mac builds, and then the website sync
+  rejects the release.
+- The homepage lists the Intel `.dmg` as "macOS (Intel)". The old comment in
+  `build_macos_intel.yml` saying it was hidden was wrong.
+- Known but deferred: the website's `/api/releases/sync` clears `is_latest` and replaces a
+  release's assets before writing, so a failed write can blank the homepage's downloads, and
+  the two Mac syncs can interleave. Narrow window; no release has failed this way. If one
+  does, merge assets by `(release_id, filename)` with a unique index instead of merging the
+  workflows.
+
 # Database Panel & Schema Graph (`database_panel`)
 
 The architecture and design specification for the Database Schema Graph Visualizer lives in
