@@ -6,8 +6,10 @@
 //! build. Nothing is downloaded or installed.
 //!
 //! Releases are tagged `dev-vN`, and `N` is the build number the workflow
-//! passes to the compiler as `FORGE_BUILD_NUMBER`. A build without one (a
-//! local or untagged build) has nothing to compare, so it never checks.
+//! passes to the compiler as `FORGE_BUILD_NUMBER`. That tag is the internal
+//! join key between the workflow, the website and this check; people see the
+//! four-part version instead, e.g. `1.33.0.72`. A build without a build number
+//! (a local or untagged build) has nothing to compare, so it never checks.
 
 use std::{
     sync::{
@@ -60,6 +62,14 @@ fn current_build_number() -> Option<u32> {
         .filter(|build| *build > 0)
 }
 
+/// The version people see on the installer, in apt and in winget, e.g.
+/// `1.33.0.72`: the crate version and this release's build number. The raw
+/// `dev-vN` tag is only used to compare builds, never shown.
+fn release_version(build: u32, cx: &App) -> String {
+    let version = release_channel::AppVersion::global(cx);
+    format!("{}.{}.{}.{build}", version.major, version.minor, version.patch)
+}
+
 #[derive(Deserialize)]
 struct LatestRelease {
     tag_name: String,
@@ -106,7 +116,7 @@ fn show_update_available(latest: u32, cx: &mut App) {
         cx,
         move |cx| {
             cx.new(|cx| {
-                MessageNotification::new(format!("Forge Super dev-v{latest} is available"), cx)
+                MessageNotification::new(format!("Forge Super build {latest} is available"), cx)
                     .primary_message("How to Update")
                     .primary_on_click(move |_window, cx| {
                         cx.open_url(&updating_docs_url());
@@ -130,12 +140,13 @@ fn show_update_available(latest: u32, cx: &mut App) {
 
 /// Shown once, the first time a newer build runs than the one before it.
 fn show_updated(current: u32, cx: &mut App) {
+    let message = format!("Updated to Forge Super {}", release_version(current, cx));
     show_app_notification(
         NotificationId::unique::<UpdatedNotification>(),
         cx,
         move |cx| {
             cx.new(|cx| {
-                MessageNotification::new(format!("Updated to Forge Super dev-v{current}"), cx)
+                MessageNotification::new(message.clone(), cx)
                     .primary_message("View Release Notes")
                     .primary_on_click(move |_window, cx| {
                         cx.open_url(&format!("{FORGE_DOCS_URL}/releases"));
@@ -175,7 +186,7 @@ pub fn check_manually(cx: &mut App) {
         cx.update(|cx| match result {
             Ok(latest) if latest > current => show_update_available(latest, cx),
             Ok(_) => show_check_result(
-                format!("Forge Super is up to date (dev-v{current})."),
+                format!("Forge Super is up to date ({}).", release_version(current, cx)),
                 cx,
             ),
             Err(error) => {
