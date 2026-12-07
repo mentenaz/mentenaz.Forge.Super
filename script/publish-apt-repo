@@ -18,6 +18,7 @@
 # Usage:
 #   script/publish-apt-repo --new-deb target/release/forge-super_1.28.0.49_amd64.deb
 #   script/publish-apt-repo --stable-tag dev-v49
+#   script/publish-apt-repo --stable-tag v1.33.0.49
 #
 # Environment:
 #   GPG_FPR           fingerprint of the signing key, already imported (required)
@@ -52,7 +53,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --stable-tag)
-            [ "$#" -ge 2 ] || die "--stable-tag needs a tag such as dev-v49"
+            [ "$#" -ge 2 ] || die "--stable-tag needs a tag such as dev-v49 or v1.33.0.49"
             stable_tag="$2"
             shift
             ;;
@@ -82,6 +83,25 @@ tag_for_version() {
     printf 'dev-v%s\n' "${1##*.}"
 }
 
+# The build number a tag carries: dev-v49 and v1.33.0.49 both mean 49.
+tag_number() {
+    case "$1" in
+        dev-v*)
+            case "${1#dev-v}" in
+                ''|*[!0-9]*) return 1 ;;
+            esac
+            printf '%s\n' "${1#dev-v}"
+            ;;
+        v[0-9]*.[0-9]*.[0-9]*.[0-9]*)
+            case "${1##*.}" in
+                ''|*[!0-9]*) return 1 ;;
+            esac
+            printf '%s\n' "${1##*.}"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 download_tag() {
     gh release download "$1" -R "$GH_REPO" -p '*.deb' -D "$all_debs" --skip-existing >/dev/null 2>&1 || true
 }
@@ -93,9 +113,12 @@ if [ -n "${APT_LOCAL_DEBS:-}" ]; then
 else
     [ -n "${GH_TOKEN:-}" ] || die "GH_TOKEN is not set"
     command -v gh >/dev/null || die "gh is required"
+    # Edge builds are pre-releases now, so isPrerelease must not filter them
+    # out: every dev-vN release is a candidate for the edge distribution, and
+    # the promoted stable build is one of them (same files, same version).
     tags="$(
-        gh release list -R "$GH_REPO" --limit 100 --json tagName,isDraft,isPrerelease \
-            --jq '.[] | select(.isDraft == false and .isPrerelease == false) | .tagName' \
+        gh release list -R "$GH_REPO" --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft == false) | .tagName' \
             | grep -E '^dev-v[0-9]+$' | sed 's/^dev-v//' | sort -rn | head -n "$APT_HISTORY" || true
     )"
     for number in $tags; do
@@ -112,8 +135,7 @@ fi
 
 stable_version=""
 if [ -n "$stable_tag" ]; then
-    number="${stable_tag#dev-v}"
-    [ "$number" != "$stable_tag" ] || die "--stable-tag must look like dev-v49"
+    number="$(tag_number "$stable_tag")" || die "--stable-tag must look like dev-v49 or v1.33.0.49"
     if [ -z "${APT_LOCAL_DEBS:-}" ]; then
         download_tag "$stable_tag"
     fi

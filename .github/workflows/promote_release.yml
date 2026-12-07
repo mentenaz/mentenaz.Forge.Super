@@ -1,0 +1,205 @@
+# Promotes a tested edge build (dev-vN) to a stable release (v<version>).
+#
+# An edge build is what build_installers.yml publishes for every tag: a normal
+# release before the first stable release exists, and a pre-release after that,
+# so GitHub's /releases/latest keeps pointing at the latest stable release. This
+# workflow copies the tested build's files to a new, normal release whose tag
+# is v<major>.<minor>.<patch>.<N> (for example v1.33.0.73, matching the
+# installer/apt/winget version). The edge release stays as it is, only marked
+# as a pre-release.
+#
+# The app's update check reads /releases/latest, so after this the next check
+# on an installed copy of that build (or newer) announces the stable release.
+# A copy old enough to only understand dev-vN tags cannot read it; see the
+# parser guard below.
+#
+# Run it from Actions -> Promote release -> Run workflow, with the edge tag.
+# It is also what makes the .dmg, .deb and .exe that were tested the ones the
+# homepage and the update check point at: the files are copied byte for byte,
+# so the attested checksums do not change.
+name: Promote release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Edge release tag to promote, e.g. dev-v73"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# One promotion per edge tag, and never cancel a running one.
+concurrency:
+  group: promote-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The crate version is read from the tagged commit, so the stable tag
+          # matches the version compiled into the binary.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^dev-v[0-9]+$'; then
+            echo "::error::'$TAG' is not an edge tag like dev-v73. Stable releases are not promoted from themselves."
+            exit 1
+          fi
+
+      - name: Check the build can read a stable tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # The first stable release is only safe to promote from a build whose
+          # update check reads both `dev-vN` and `v<version>`. An older built
+          # copy would fail to parse the stable tag and stop being able to
+          # check for updates. This is the one-way step in the changeover.
+          if ! git show "refs/tags/${TAG}:crates/auto_update/src/release_check.rs" \
+              | grep -q 'fn parse_build_number'; then
+            echo "::error::$TAG predates the dual-tag parser. Build and install a newer edge release before promoting a stable one."
+            exit 1
+          fi
+
+      - name: Resolve the stable version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          build="${TAG#dev-v}"
+          crate="$(git show "refs/tags/${TAG}:crates/zed/Cargo.toml" \
+            | sed -n 's/^version = "\([0-9][0-9.]*\)"/\1/p' | head -n 1)"
+          if [ -z "$crate" ]; then
+            echo "::error::Could not read the crate version from $TAG."
+            exit 1
+          fi
+          echo "stable=v${crate}.${build}" >> "$GITHUB_OUTPUT"
+          echo "title=Mentenaz Forge Super ${crate}.${build}" >> "$GITHUB_OUTPUT"
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-list -n 1 "refs/tags/${TAG}")" >> "$GITHUB_OUTPUT"
+
+      - name: Check the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          STABLE: ${{ steps.version.outputs.stable }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG does not exist."
+            exit 1
+          fi
+          if gh release view "$STABLE" >/dev/null 2>&1; then
+            echo "::error::Release $STABLE already exists; a stable release is never rewritten."
+            exit 1
+          fi
+          # The stable release becomes /releases/latest, so promoting an older
+          # build after a newer stable one would move installed copies back.
+          if ! tags="$(gh release list -R "$GH_REPO" --limit 100 --json tagName \
+              --jq '.[].tagName')"; then
+            echo "::error::Could not list the releases to compare with the stable build."
+            exit 1
+          fi
+          newest="$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sed 's/.*\.//' | sort -n | tail -n 1)"
+          if [ -n "$newest" ] && [ "$BUILD" -le "$newest" ]; then
+            echo "::error::Stable build $newest or newer already exists; $STABLE would make /releases/latest older."
+            exit 1
+          fi
+
+      - name: Download the edge build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" -D dist --clobber
+          shopt -s nullglob
+          files=(dist/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::Release $TAG has no files to promote."
+            exit 1
+          fi
+          if ! printf '%s\n' "${files[@]}" | grep -q '\.exe$'; then
+            echo "::error::Release $TAG has no Windows installer; refusing to make it stable."
+            exit 1
+          fi
+          # Not fatal: a Mac run can still be going, and a release may be
+          # promoted without one. The stable release only ever gets the files
+          # present now, so wait for the macOS runs if it should have a .dmg.
+          if ! printf '%s\n' "${files[@]}" | grep -q '\.dmg$'; then
+            echo "::warning::Release $TAG has no .dmg. If the macOS runs are still going, wait for them and promote then; the files are copied, not linked."
+          fi
+
+      - name: Create the stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          STABLE: ${{ steps.version.outputs.stable }}
+          TITLE: ${{ steps.version.outputs.title }}
+          COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          # Reuse the edge release notes, with the tag replaced so the copied
+          # body names the stable version. The stable tag is created on the
+          # same commit as the edge build.
+          gh release view "$TAG" --json body --jq .body > notes.md
+          sed -i "s/${TAG}/${STABLE}/g" notes.md
+          gh release create "$STABLE" \
+            --target "$COMMIT" \
+            --title "$TITLE" \
+            --notes-file notes.md \
+            --latest
+          gh release upload "$STABLE" dist/* --clobber
+
+      # The edge release no longer competes for "latest"; the stable release
+      # above is now what /releases/latest returns.
+      - name: Mark the edge release as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: gh release edit "$TAG" --prerelease --latest=false
+
+      # Records the stable release on the website, which lists its files and
+      # mails subscribers once. A failure is reported, never fatal: the
+      # release itself is already public.
+      - name: Record the stable release on the website
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STABLE: ${{ steps.version.outputs.stable }}
+          RELEASE_SYNC_SECRET: ${{ secrets.FORGE_RELEASE_SYNC_SECRET }}
+        run: |
+          if [ -z "$RELEASE_SYNC_SECRET" ]; then
+            echo "::warning::FORGE_RELEASE_SYNC_SECRET is not set; the website was not told about ${STABLE}."
+            exit 0
+          fi
+
+          payload=$(gh release view "$STABLE" --json name,body,publishedAt,assets | jq -c --arg tag "$STABLE" '{
+            tag: $tag,
+            name: .name,
+            body: .body,
+            published_at: .publishedAt,
+            assets: [.assets[] | {name: .name, size: .size, url: .url}]
+          }')
+
+          curl --fail-with-body --silent --show-error --retry 3 --retry-delay 5 \
+            -X POST "https://forge.mentenaz-server.com/api/releases/sync" \
+            -H "Authorization: Bearer ${RELEASE_SYNC_SECRET}" \
+            -H "Content-Type: application/json" \
+            --data "$payload"
+          echo

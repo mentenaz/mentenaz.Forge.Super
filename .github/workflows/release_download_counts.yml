@@ -1,5 +1,6 @@
-# Reads GitHub's download count for every file of every dev-vN release and sends them to the website,
-# which keeps them in its release_download_counts table (POST /api/releases/counts).
+# Reads GitHub's download count for every file of every release — edge dev-vN and stable
+# v<version> alike — and sends them to the website, which keeps them in its
+# release_download_counts table (POST /api/releases/counts).
 #
 # Runs daily, and by hand (Actions -> release_download_counts -> Run workflow). It needs the table
 # from the website repository's migration 20261202090000_release_download_counts.sql.
@@ -42,7 +43,7 @@ jobs:
           # website accepts.
           payload=$(gh api "repos/${GH_REPO}/releases?per_page=100" | jq -c '{
             counts: ([.[]
-              | select(.tag_name | test("^dev-v[0-9]+$"))
+              | select(.tag_name | test("^(dev-v[0-9]+|v[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)$"))
               | .tag_name as $tag
               | .assets[]
               | {tag: $tag, filename: .name, count: .download_count}] | .[0:1000])

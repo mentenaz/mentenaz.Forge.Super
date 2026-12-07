@@ -5,11 +5,14 @@
 //! newest published release and says so when it is newer than the running
 //! build. Nothing is downloaded or installed.
 //!
-//! Releases are tagged `dev-vN`, and `N` is the build number the workflow
-//! passes to the compiler as `FORGE_BUILD_NUMBER`. That tag is the internal
-//! join key between the workflow, the website and this check; people see the
-//! four-part version instead, e.g. `1.33.0.72`. A build without a build number
-//! (a local or untagged build) has nothing to compare, so it never checks.
+//! Edge builds are tagged `dev-vN` and stable releases `v<version>`, whose
+//! fourth part is the same `N` the workflow passes to the compiler as
+//! `FORGE_BUILD_NUMBER`. Both forms are accepted here: edge builds are
+//! published as pre-releases, so `/releases/latest` returns a stable release,
+//! but a binary built from an edge tag must still be able to read it. People
+//! see the four-part version instead, e.g. `1.33.0.72`. A build without a
+//! build number (a local or untagged build) has nothing to compare, so it
+//! never checks.
 
 use std::{
     sync::{
@@ -38,8 +41,9 @@ use workspace::{
 use crate::AutoUpdateSetting;
 
 /// `latest` is the newest published release that is not a draft or a
-/// pre-release, which is what a tag push produces (manual test runs publish a
-/// "dev-build" pre-release that must not count).
+/// pre-release. Edge `dev-vN` builds and manual test runs are published as
+/// pre-releases, so this points at the stable `v<version>` release that was
+/// promoted from a tested edge build.
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/mentenaz/mentenaz.Forge.Super/releases/latest";
 
@@ -63,11 +67,27 @@ fn current_build_number() -> Option<u32> {
 }
 
 /// The version people see on the installer, in apt and in winget, e.g.
-/// `1.33.0.72`: the crate version and this release's build number. The raw
-/// `dev-vN` tag is only used to compare builds, never shown.
+/// `1.33.0.72`: the crate version and this release's build number. The release
+/// tag is only used to compare builds, never shown.
 fn release_version(build: u32, cx: &App) -> String {
     let version = release_channel::AppVersion::global(cx);
     format!("{}.{}.{}.{build}", version.major, version.minor, version.patch)
+}
+
+/// The build number in a release tag, in either form: an edge build
+/// (`dev-v72`) or a stable release (`v1.33.0.72`), whose fourth part repeats
+/// the build number. Returns `None` for anything else, so an unrecognised tag
+/// is reported rather than silently treated as build zero.
+fn parse_build_number(tag: &str) -> Option<u32> {
+    if let Some(build) = tag.strip_prefix("dev-v") {
+        return build.parse().ok();
+    }
+
+    let parts: Vec<&str> = tag.strip_prefix('v')?.split('.').collect();
+    if parts.len() != 4 || parts[..3].iter().any(|part| part.parse::<u32>().is_err()) {
+        return None;
+    }
+    parts[3].parse().ok()
 }
 
 #[derive(Deserialize)]
@@ -89,10 +109,7 @@ async fn fetch_latest_build(http_client: Arc<HttpClientWithUrl>) -> Result<u32> 
 
     let release: LatestRelease =
         serde_json::from_slice(&body).context("could not read the release information")?;
-    release
-        .tag_name
-        .strip_prefix("dev-v")
-        .and_then(|build| build.parse().ok())
+    parse_build_number(&release.tag_name)
         .with_context(|| format!("unrecognised release tag {:?}", release.tag_name))
 }
 
@@ -306,4 +323,23 @@ pub fn init(cx: &mut App) {
         .detach_and_log_err(cx);
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_build_number;
+
+    #[test]
+    fn reads_the_build_number_from_either_tag_shape() {
+        assert_eq!(parse_build_number("dev-v72"), Some(72));
+        assert_eq!(parse_build_number("v1.33.0.72"), Some(72));
+    }
+
+    #[test]
+    fn rejects_tags_that_are_not_releases() {
+        assert_eq!(parse_build_number("dev-build"), None);
+        assert_eq!(parse_build_number("v1.33.0"), None);
+        assert_eq!(parse_build_number("v1.33.0.x"), None);
+        assert_eq!(parse_build_number("1.33.0.72"), None);
+    }
 }

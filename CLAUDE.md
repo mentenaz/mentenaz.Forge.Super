@@ -137,19 +137,32 @@ form, `Tag::custom(color.opacity(0.2), color, color.opacity(0.3))`, or
 
 # Releases
 
-A release is an annotated tag `dev-vN` on `main`, pushed to `origin`
+A build starts as an annotated tag `dev-vN` on `main`, pushed to `origin`
 (`mentenaz/mentenaz.Forge.Super`). The tag push runs the `build_installers` workflow,
-which publishes a normal (not pre-) release "Mentenaz Forge Super dev-vN
-(x86_64)" with `Mentenaz-Forge-Super-x86_64.exe`. Use the next number after
-the latest `dev-v*` tag, and a message of the form
+which publishes an **edge** release "Mentenaz Forge Super dev-vN (x86_64)" with
+`Mentenaz-Forge-Super-x86_64.exe`. Use the next number after the latest
+`dev-v*` tag, and a message of the form
 `dev-vN: comma-separated summary of what changed since the last tag`.
 `gh` resolves to upstream Zed by default here; pass `-R mentenaz/mentenaz.Forge.Super`.
+
+A tested edge build becomes a stable release: run the `Promote release` workflow with
+its tag (`gh workflow run promote_release.yml --ref main -f tag=dev-vN`). It copies the
+edge release's files to a new normal release tagged `v<major>.<minor>.<patch>.<N>` (the
+four-part version on the installer, apt and winget), marks it latest, and marks the edge
+release a pre-release. `/releases/latest`, which the app's update check reads, then
+returns the stable release. Files are copied, not linked, so run it after the macOS
+workflows have attached their `.dmg` if the stable release should have one. Edge builds
+are pre-releases once a stable release exists, and normal releases before that, so the
+first build with the dual-tag parser reaches installed copies. Promotion refuses a tag
+older than `parse_build_number` in `release_check.rs`, because a copy on the old parser
+could not read `v<version>`, and refuses a build that is not newer than the existing
+stable release, so `/releases/latest` never moves backwards.
 
 - The `N` in the tag is the fourth part of the installer version
   (`1.27.0.N`), which winget and Windows compare, so tag numbers must only
   go up. `RELEASE_VERSION` stays the crate version.
 - A tag starts three workflows. `build_installers` builds Windows and Linux (`.deb`,
-  `.tar.gz`, apt edge) and publishes the release; `build_macos` builds
+  `.tar.gz`, apt edge) and publishes the edge release; `build_macos` builds
   `Mentenaz-Forge-Super-aarch64.dmg` and `build_macos_intel` builds
   `Mentenaz-Forge-Super-x86_64.dmg`, and each adds its file to that release when it is done.
   macOS builds on
@@ -183,7 +196,17 @@ the latest `dev-v*` tag, and a message of the form
   replaces that tag's earlier run. Pushes to `main` alone do not start a build.
 - `prepare` rejects a tag that is not `dev-v<digits>` before any runner starts, so a typo
   fails in seconds instead of after a full Windows/Linux build and two Mac builds. The
-  website's `/api/releases/sync` accepts only `dev-v<digits>` too.
+  website's `/api/releases/sync` and counts endpoints accept both `dev-v<digits>` and the
+  stable `v<version>` shape.
+- The website's `releases.channel` column comes from migration
+  `20261206090000_releases_channel.sql`. Apply it before deploying the sync route that
+  writes `channel`, or the sync fails; the homepage keeps working off the existing rows
+  either way. Only stable rows take `is_latest`, enforced by a unique index per product.
+- `promote-apt-stable.yml` accepts either tag (an edge `dev-vN` or the stable `v<version>`
+  promoted from it); run it with the stable tag after a promotion to put the same `.deb` in
+  the apt stable channel. `script/publish-apt-repo` collects `dev-vN` releases whether or not
+  they are pre-releases, because a promoted stable build's `.deb` lives on its edge
+  release.
 - Known but deferred: the website's `/api/releases/sync` clears `is_latest` and replaces a
   release's assets before writing, so a failed write can blank the homepage's downloads, and
   the two Mac syncs can interleave. Narrow window; no release has failed this way. If one

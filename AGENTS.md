@@ -252,13 +252,26 @@ GitHub Release), `build_macos` (aarch64 `.dmg`) and `build_macos_intel` (x86_64 
 Do not merge the Mac builds into `build_installers`: Apple runners are scarce, a Mac build
 takes 1.5–5 hours, and a Mac failure must not touch the release.
 
+A `dev-v*` build is an edge build, not the release users receive. A tested one is promoted,
+not rebuilt: `promote_release.yml` copies its files to a normal `v<version>` release and
+marks it latest. The app's update check reads `/releases/latest`, so that stable release is
+what installed copies see. Edge builds are pre-releases once a stable release exists, and a
+normal release before that, so the first build with the dual-tag parser reaches installed
+copies. Never promote a tag older than `parse_build_number` in `release_check.rs`: copies on
+the old parser cannot read `v<version>`. Promotion also refuses a build that is not newer
+than the existing stable release, so `/releases/latest` never moves backwards.
+
 - `build_installers` concurrency is keyed per tag (`build_installers-${{ github.ref_name }}`),
   not `${{ github.workflow }}`. The old shared group let a second tag cancel the first
   release mid-build while both Mac runs kept going for hours against a release that never
   appeared.
 - `prepare` rejects a tag that is not `dev-v<digits>` before any runner starts. Without it,
   a typo costs a full Windows/Linux build plus two Mac builds, and then the website sync
-  rejects the release.
+  rejects the release. The website's release routes accept both `dev-v<digits>` and the
+  stable `v<version>` shape.
+- The website's `releases.channel` column comes from migration
+  `20261206090000_releases_channel.sql`. Apply it before deploying the sync route that writes
+  `channel`, or the sync fails. Only stable rows take `is_latest`, enforced by a unique index.
 - The homepage lists the Intel `.dmg` as "macOS (Intel)". The old comment in
   `build_macos_intel.yml` saying it was hidden was wrong.
 - Known but deferred: the website's `/api/releases/sync` clears `is_latest` and replaces a
