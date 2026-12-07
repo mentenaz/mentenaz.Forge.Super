@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
 # Mentenaz Forge Super
 
 [![Latest release](https://img.shields.io/github/v/release/mentenaz/mentenaz.Forge.Super?label=release)](https://github.com/mentenaz/mentenaz.Forge.Super/releases/latest)

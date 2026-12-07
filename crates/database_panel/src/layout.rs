@@ -127,9 +127,22 @@ impl SchemaLayout {
 
         let mut tables = HashMap::new();
         let per_row = config.max_per_row.max(1);
+        // A layer is packed into a grid up to `per_row` columns wide, so its
+        // horizontal extent is that many node widths (plus the gaps between
+        // them), not a single node. The next layer has to start clear of the
+        // widest row, or a multi-column layer overlaps the layer to its right
+        // and cards render stacked on top of each other.
+        let mut next_layer_x = config.origin_x;
         for (layer_index, layer) in layers.iter().enumerate() {
-            let layer_x =
-                config.origin_x + layer_index as f32 * (config.node_width + config.layer_spacing_x);
+            let layer_x = next_layer_x;
+            let columns = layer.len().min(per_row);
+            let layer_width = if columns == 0 {
+                0.0
+            } else {
+                columns as f32 * config.node_width
+                    + (columns.saturating_sub(1)) as f32 * config.column_spacing_x
+            };
+            next_layer_x = layer_x + layer_width + config.layer_spacing_x;
             let mut row_y = config.origin_y;
             for row in layer.chunks(per_row) {
                 // A row's height is its tallest member, so the next row starts
@@ -384,6 +397,38 @@ mod tests {
         // 'd' starts strictly below 'a' even though 'b'/'c' are shorter, so it
         // must not collide with the tall card it shares a row with.
         assert!(d.position.y >= a.position.y + a.height);
+    }
+
+    #[test]
+    fn next_layer_starts_clear_of_a_multi_column_layer() {
+        // Layer 0 packs the roots a, b, c into three columns; layer 1 holds the
+        // dependent table d. d must sit to the right of the whole first layer,
+        // not just one node width in, or it overlaps b/c.
+        let layout = SchemaLayout::compute(
+            &graph(&["a", "b", "c", "d"], &[("d-a", "d", "a")]),
+            LayoutConfig::default(),
+        );
+
+        let position = |name: &str| layout.tables[&TableId::new(name)].position;
+        let right_edge = |name: &str| {
+            let table = &layout.tables[&TableId::new(name)];
+            table.position.x + table.width
+        };
+
+        let first_layer_right = position("a")
+            .x
+            .max(position("b").x)
+            .max(position("c").x)
+            .max(right_edge("a"))
+            .max(right_edge("b"))
+            .max(right_edge("c"));
+        assert_eq!(layout.tables[&TableId::new("d")].layer, 1);
+        assert!(
+            position("d").x >= first_layer_right,
+            "dependent layer starts at {} but the first layer extends to {}",
+            position("d").x,
+            first_layer_right
+        );
     }
 
     #[test]

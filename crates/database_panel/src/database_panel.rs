@@ -93,16 +93,14 @@ pub(crate) enum ContentTab {
     Tables,
     Views,
     Relationships,
-    SchemaGraph,
 }
 
 impl ContentTab {
-    pub(crate) const ALL: [ContentTab; 5] = [
+    pub(crate) const ALL: [ContentTab; 4] = [
         ContentTab::Overview,
         ContentTab::Tables,
         ContentTab::Views,
         ContentTab::Relationships,
-        ContentTab::SchemaGraph,
     ];
 
     pub(crate) fn index(self) -> usize {
@@ -111,7 +109,6 @@ impl ContentTab {
             ContentTab::Tables => 1,
             ContentTab::Views => 2,
             ContentTab::Relationships => 3,
-            ContentTab::SchemaGraph => 4,
         }
     }
 
@@ -120,7 +117,6 @@ impl ContentTab {
             1 => ContentTab::Tables,
             2 => ContentTab::Views,
             3 => ContentTab::Relationships,
-            4 => ContentTab::SchemaGraph,
             _ => ContentTab::Overview,
         }
     }
@@ -131,7 +127,6 @@ impl ContentTab {
             ContentTab::Tables => "Tables",
             ContentTab::Views => "Views",
             ContentTab::Relationships => "Relationships",
-            ContentTab::SchemaGraph => "Schema Graph",
         }
     }
 }
@@ -2414,21 +2409,30 @@ impl DatabasePanel {
         // bottom edge. Scrolling the whole body as one unit, with the
         // explorer given a floor height instead of `flex_1`-shrinking to
         // nothing, means everything stays reachable either way.
-        div()
+        //
+        // The body is itself the scrolling flex column (rather than a scroll
+        // container wrapping an auto-height column) so the explorer gets the
+        // remaining height directly from the flex layout. That keeps the
+        // explorer's resize handles reaching the bottom edge even when the
+        // selected tab has little or no content; a tall header plus the
+        // explorer floor still overflows and scrolls.
+        v_flex()
             .id(("database-connection-body-scroll", id.0))
             .w_full()
             .size_full()
             .overflow_y_scroll()
             .child(
-                v_flex()
+                div()
                     .w_full()
-                    .child(self.render_connection_header(connection, cx))
-                    .child(div().w_full().min_h(px(420.)).child(self.render_body_split(
-                        connection,
-                        id,
-                        is_connected,
-                        cx,
-                    ))),
+                    .flex_none()
+                    .child(self.render_connection_header(connection, cx)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(420.))
+                    .child(self.render_body_split(connection, id, is_connected, cx)),
             )
     }
 

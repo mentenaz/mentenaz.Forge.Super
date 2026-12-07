@@ -4,6 +4,9 @@
 //! otherwise the flat tables list. Views and Relationships are read-only
 //! until backend introspection lands — Views renders the spec's empty state,
 //! and Relationships derives FK edges from `TableInfo::foreign_keys`.
+//!
+//! The schema graph is *not* a tab here: it opens as a workspace tab from the
+//! panel header's "Schema Graph" button (see `graph.rs`).
 
 use database_backend::{ConnectionConfig, TableInfo, ViewInfo};
 use gpui::{
@@ -23,7 +26,7 @@ use gpui_component::{
 };
 use ui::{Color, Label, LabelCommon as _, LabelSize};
 
-use crate::{ContentTab, DatabasePanel, SchemaKey, TableSelection, ViewSelection};
+use crate::{ContentTab, DatabasePanel, TableSelection, ViewSelection};
 
 impl DatabasePanel {
     /// The center pane: content `TabBar` on top, scrollable tab body below.
@@ -73,34 +76,15 @@ impl DatabasePanel {
             ContentTab::Relationships => self
                 .render_relationships(connection, tables)
                 .into_any_element(),
-            ContentTab::SchemaGraph => self.render_schema_graph(connection, tables, cx),
         };
-        if self.content_tab == ContentTab::SchemaGraph {
-            body
-        } else {
-            div()
-                .id(("database-content-scroll", connection.id.0))
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .p_3()
-                .child(body)
-                .into_any_element()
-        }
-    }
-
-    fn render_schema_graph(
-        &mut self,
-        connection: &ConnectionConfig,
-        tables: &[TableInfo],
-        cx: &mut Context<DatabasePanel>,
-    ) -> AnyElement {
-        let key: SchemaKey = (
-            connection.id,
-            connection.database.clone().unwrap_or_default(),
-        );
-        self.schema_graph_for_key(&key, tables, cx)
+        div()
+            .id(("database-content-scroll", connection.id.0))
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_3()
+            .child(body)
             .into_any_element()
     }
 
