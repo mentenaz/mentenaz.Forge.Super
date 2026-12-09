@@ -118,7 +118,33 @@ fn load_tree_items(_: PathBuf) -> Vec<TreeItem> {
 #[cfg(not(target_family = "wasm"))]
 fn load_tree_items(path: PathBuf) -> Vec<TreeItem> {
     let ignorer = Ignorer::new(&path.to_string_lossy());
-    build_file_items(&ignorer, &path, &path)
+    let items = build_file_items(&ignorer, &path, &path);
+    if items.is_empty() {
+        // The sandboxed app directory (e.g. on Android) has no project
+        // source tree to list, so fall back to placeholder items instead
+        // of rendering an empty story.
+        dummy_items()
+    } else {
+        items
+    }
+}
+
+/// Placeholder items for platforms where the app's working directory has
+/// nothing real to list, so the story still shows usable sample content.
+fn dummy_items() -> Vec<TreeItem> {
+    (1..=10)
+        .rev()
+        .map(|n| {
+            let id = format!("dummy-item-{n}");
+            let label = format!("Item {n}");
+            if n % 3 == 0 {
+                TreeItem::new(id.clone(), label)
+                    .children([TreeItem::new(format!("{id}-child"), "Example child")])
+            } else {
+                TreeItem::new(id, label)
+            }
+        })
+        .collect()
 }
 
 impl TreeStory {

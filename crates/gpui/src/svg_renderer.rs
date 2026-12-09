@@ -141,6 +141,11 @@ impl SvgRenderer {
         static SYSTEM_FONT_DB: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
             let mut db = usvg::fontdb::Database::new();
             db.load_system_fonts();
+            // `load_system_fonts` doesn't know Android's font directory, so an
+            // SVG with text (e.g. a badge image) would otherwise render with
+            // no glyphs at all.
+            #[cfg(target_os = "android")]
+            db.load_fonts_dir("/system/fonts");
             Arc::new(db)
         });
 

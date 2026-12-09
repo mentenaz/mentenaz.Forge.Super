@@ -310,6 +310,10 @@ impl RenderOnce for Popover {
                     })
                     .children(children)
                     .refine_style(&style)
+                    // After the caller's style, which may ask for a desktop width.
+                    .when(gpui_component_mobile::is_narrow(window), |this| {
+                        this.max_w(window.viewport_size().width - px(16.))
+                    })
             })
             .when_some(self.trigger, |this, trigger| this.trigger_with(trigger))
             .when_some(self.open, |this, open| this.open(open))

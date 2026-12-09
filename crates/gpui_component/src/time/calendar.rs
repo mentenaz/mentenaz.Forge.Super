@@ -78,11 +78,17 @@ impl Styled for Calendar {
 }
 
 impl RenderOnce for Calendar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let month_count = self.number_of_months.max(1) as f32;
+        // Months sit side by side, so a narrow window shows one at a time.
+        let number_of_months = if gpui_component_mobile::is_narrow(window) {
+            1
+        } else {
+            self.number_of_months
+        };
+        let month_count = number_of_months.max(1) as f32;
         BaseCalendar::new(self.id, &self.state)
-            .number_of_months(self.number_of_months)
+            .number_of_months(number_of_months)
             .first_day_of_week(self.first_day_of_week)
             .label(|kind, value| match kind {
                 CalendarItemKind::Previous => "‹".into(),

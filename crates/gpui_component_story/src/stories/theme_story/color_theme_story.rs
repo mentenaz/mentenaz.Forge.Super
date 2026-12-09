@@ -731,7 +731,16 @@ impl Render for ThemeColorsStory {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().w(px(300.)).child(Select::new(&self.select_state)))
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .w(gpui_component_mobile::clamp_to_viewport(
+                                        px(300.),
+                                        window.viewport_size().width,
+                                        px(32.),
+                                    ))
+                                    .child(Select::new(&self.select_state)),
+                            )
                             .child(
                                 Button::new("set_theme")
                                     .primary()

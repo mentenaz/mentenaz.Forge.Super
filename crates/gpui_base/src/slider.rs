@@ -4,8 +4,8 @@ use gpui::{
     AccessibleAction, Along, AnyElement, App, AppContext as _, Axis, Bounds, Context, Div,
     DragMoveEvent, Empty, Entity, EntityId, EventEmitter, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Point, Render, RenderOnce,
-    Role, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    Role, StatefulInteractiveElement, StyleRefinement, Styled, TouchDragEvent, TouchPhase, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{element_ext::ElementExt, geometry::AxisExt};
@@ -627,6 +627,63 @@ impl RenderOnce for SliderTrack {
                             }
                         },
                     ))
+                    // `on_drag`/`on_drag_move` only fire for synthesized mouse
+                    // drags; a real touch drag is a distinct gesture type
+                    // (`TouchDragEvent`) that the platform recognizes instead,
+                    // so scrubbing the track by touch needs its own listener.
+                    .child({
+                        let state = self.state.clone();
+                        // Latched once at `Started` instead of re-tested every
+                        // phase: the track's own bounds are static, but this
+                        // keeps the same claim/release shape as the thumb's
+                        // listener below, where the hitbox moves under the
+                        // finger as the drag progresses.
+                        let claim =
+                            window.use_keyed_state(("slider-track-touch-drag", entity_id), cx, |_, _| false);
+                        canvas(
+                            |bounds, _, _| bounds,
+                            move |bounds, _, window, _cx| {
+                                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                                    if !phase.bubble() {
+                                        return;
+                                    }
+                                    let is_mine = if event.phase == TouchPhase::Started {
+                                        let hit = bounds.contains(&event.start_position);
+                                        claim.update(cx, |claimed, _| *claimed = hit);
+                                        hit
+                                    } else {
+                                        *claim.read(cx)
+                                    };
+                                    if !is_mine {
+                                        return;
+                                    }
+                                    if event.phase == TouchPhase::Started {
+                                        window.prevent_default();
+                                    }
+                                    state.update(cx, |state, cx| {
+                                        state.update_value_by_position(
+                                            axis,
+                                            event.position,
+                                            false,
+                                            window,
+                                            cx,
+                                        );
+                                        if matches!(
+                                            event.phase,
+                                            TouchPhase::Ended | TouchPhase::Cancelled
+                                        ) {
+                                            state.handle_release(cx);
+                                        }
+                                    });
+                                    if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                        claim.update(cx, |claimed, _| *claimed = false);
+                                    }
+                                });
+                            },
+                        )
+                        .absolute()
+                        .size_full()
+                    })
                 })
             })
     }
@@ -740,10 +797,16 @@ impl InteractiveElement for SliderThumb {
 impl StatefulInteractiveElement for SliderThumb {}
 
 impl RenderOnce for SliderThumb {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let entity_id = self.state.entity_id();
         let axis = self.axis;
         let start = self.start;
+        let touch_key = if start {
+            "slider-thumb-touch-drag-start"
+        } else {
+            "slider-thumb-touch-drag-end"
+        };
+        let claim = window.use_keyed_state((touch_key, entity_id), cx, |_, _| false);
         self.base
             .id(("slider-thumb", start as u32))
             .children(self.children)
@@ -768,6 +831,70 @@ impl RenderOnce for SliderThumb {
                             }
                         },
                     ))
+                    // `on_drag`/`on_drag_move` only fire for synthesized mouse
+                    // drags; a real touch drag is a distinct gesture type
+                    // (`TouchDragEvent`) that the platform recognizes instead,
+                    // so dragging the thumb by touch needs its own listener.
+                    .child({
+                        let state = self.state.clone();
+                        canvas(
+                            |bounds, _, _| bounds,
+                            move |bounds, _, window, _cx| {
+                                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                                    if !phase.bubble() {
+                                        return;
+                                    }
+                                    // Claimed once, at `Started`, against this
+                                    // frame's hitbox. Later phases trust that
+                                    // claim instead of re-testing bounds: the
+                                    // thumb re-centers on the finger every
+                                    // frame, so a per-phase bounds check would
+                                    // lose the gesture as soon as the thumb
+                                    // moved more than half its own width from
+                                    // where the finger first landed.
+                                    let is_mine = if event.phase == TouchPhase::Started {
+                                        let hit = bounds.contains(&event.start_position);
+                                        claim.update(cx, |claimed, _| *claimed = hit);
+                                        hit
+                                    } else {
+                                        *claim.read(cx)
+                                    };
+                                    if !is_mine {
+                                        return;
+                                    }
+                                    if event.phase == TouchPhase::Started {
+                                        window.prevent_default();
+                                    }
+                                    state.update(cx, |state, cx| {
+                                        state.update_value_by_position(
+                                            axis,
+                                            event.position,
+                                            start,
+                                            window,
+                                            cx,
+                                        );
+                                        if matches!(
+                                            event.phase,
+                                            TouchPhase::Ended | TouchPhase::Cancelled
+                                        ) {
+                                            state.handle_release(cx);
+                                        }
+                                    });
+                                    if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                        claim.update(cx, |claimed, _| *claimed = false);
+                                    }
+                                });
+                            },
+                        )
+                        // Extend the touch hit target well past the thumb's
+                        // small visual size (a finger is far less precise
+                        // than a mouse pointer).
+                        .absolute()
+                        .top(px(-12.))
+                        .bottom(px(-12.))
+                        .left(px(-12.))
+                        .right(px(-12.))
+                    })
             })
     }
 }

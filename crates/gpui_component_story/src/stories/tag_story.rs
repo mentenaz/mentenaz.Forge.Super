@@ -57,6 +57,7 @@ impl Render for TagStory {
                 section("Default").child(
                     h_flex()
                         .gap_2()
+                        .flex_wrap()
                         .child(Tag::primary().with_size(self.size).child("Tag"))
                         .child(Tag::secondary().with_size(self.size).child("Secondary"))
                         .child(Tag::danger().with_size(self.size).child("Danger"))
@@ -74,6 +75,7 @@ impl Render for TagStory {
                 section("Outline").child(
                     h_flex()
                         .gap_2()
+                        .flex_wrap()
                         .child(Tag::primary().with_size(self.size).outline().child("Tag"))
                         .child(
                             Tag::secondary()
@@ -107,6 +109,7 @@ impl Render for TagStory {
                 section("Rounded").child(
                     h_flex()
                         .gap_2()
+                        .flex_wrap()
                         .child(
                             Tag::primary()
                                 .with_size(self.size)
@@ -149,6 +152,7 @@ impl Render for TagStory {
                 section("Square").child(
                     h_flex()
                         .gap_2()
+                        .flex_wrap()
                         .child(
                             Tag::primary()
                                 .with_size(self.size)

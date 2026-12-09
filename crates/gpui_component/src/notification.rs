@@ -960,6 +960,8 @@ impl Render for NotificationList {
         let settings = &cx.theme().notification;
         let (placement, margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
+        // Keep toasts inside a window narrower than they are.
+        let width = width.min(size.width - margins.left - margins.right);
 
         let groups = self.grouped(cx);
         self.stacks

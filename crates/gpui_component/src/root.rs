@@ -11,9 +11,19 @@ use crate::{
 use gpui::{
     AnyView, App, AppContext, ClipboardItem, Context, DefiniteLength, ElementId, Entity,
     FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
-    StyleRefinement, Styled, WeakFocusHandle, Window, actions, div, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, WeakFocusHandle, Window, actions, deferred, div,
+    prelude::FluentBuilder as _,
 };
-use gpui_base::{TextSelection, TextSelectionLayer, TextSelectionScopeId};
+use gpui_base::{POPUP_PRIORITY, TextSelection, TextSelectionLayer, TextSelectionScopeId};
+
+/// Notifications sit above every other overlay — dialogs, popovers, menus and
+/// sheets are all built on [`gpui_base::Popup`], which defers its content at
+/// [`POPUP_PRIORITY`]. Without its own, higher-priority deferred layer, a
+/// notification paints in the normal (non-deferred) pass and so is always
+/// covered by any of those, however transparent they look, whenever one is
+/// open at the same time — not just visually hidden behind it, but never
+/// composited onto the screen at all.
+const NOTIFICATION_PRIORITY: usize = POPUP_PRIORITY + 200;
 use std::{any::TypeId, rc::Rc};
 
 actions!(root, [Tab, TabPrev]);
@@ -197,14 +207,17 @@ impl Root {
         };
 
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .when_some(mt, |this, offset| this.mt(offset))
-                .when_some(mr, |this, offset| this.mr(offset))
-                .when_some(mb, |this, offset| this.mb(offset))
-                .when_some(ml, |this, offset| this.ml(offset))
-                .child(root.read(cx).notification.clone()),
+            deferred(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when_some(mt, |this, offset| this.mt(offset))
+                    .when_some(mr, |this, offset| this.mr(offset))
+                    .when_some(mb, |this, offset| this.mb(offset))
+                    .when_some(ml, |this, offset| this.ml(offset))
+                    .child(root.read(cx).notification.clone()),
+            )
+            .with_priority(NOTIFICATION_PRIORITY),
         )
     }
 

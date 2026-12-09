@@ -433,8 +433,11 @@ impl RenderOnce for StorySection {
                     .items_start()
                     .w_full()
                     .gap_4()
+                    .flex_wrap()
                     .child(
                         v_flex()
+                            .flex_1()
+                            .min_w_0()
                             .gap_1()
                             .child(div().font_medium().child(self.title))
                             .when_some(self.description, |this, description| {

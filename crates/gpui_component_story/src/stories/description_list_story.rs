@@ -105,7 +105,9 @@ impl Focusable for DescriptionListStory {
 }
 
 impl Render for DescriptionListStory {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width =
+            gpui_component_mobile::clamp_to_viewport(px(720.), window.viewport_size().width, px(32.));
         v_flex()
             .id("example")
             .on_action(cx.listener(|this, action: &ChangeStorySize, _, cx| {
@@ -141,7 +143,7 @@ impl Render for DescriptionListStory {
                 },
             ))
             .child(
-                div().w(px(720.)).child(
+                div().w(width).child(
                     DescriptionList::new()
                         .columns(3)
                         .layout(self.layout)

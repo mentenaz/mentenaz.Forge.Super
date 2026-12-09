@@ -11,8 +11,8 @@ use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
     ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
-    Point, Position, ScrollEvent, ScrollHandle, Size, Style, UniformListScrollHandle, Window, fill,
-    point, prelude::FluentBuilder, px, relative, size,
+    Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
+    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1647,6 +1647,88 @@ impl Element for Scrollbar {
                                 scroll_handle.end_drag();
                                 state.set(state.get().with_unset_drag_pos(Instant::now()));
                                 cx.notify(view_id);
+                            }
+                        }
+                    });
+
+                    // `MouseDownEvent`/`MouseMoveEvent`/`MouseUpEvent` above
+                    // only fire for synthesized mouse interaction; a real
+                    // touch drag is a distinct gesture type (`TouchDragEvent`)
+                    // that the platform recognizes instead, so dragging the
+                    // thumb by touch needs its own listener mirroring the
+                    // mouse-based one above. Unlike the slider, this doesn't
+                    // need to latch a claim across phases: `dragged_axis` is
+                    // already shared, persistent state checked instead of
+                    // re-testing the (static) thumb bounds on every move.
+                    window.on_mouse_event({
+                        let state = scrollbar_state.clone();
+                        let scroll_handle = self.scroll_handle.clone();
+                        let max_fps_duration = Duration::from_millis((1000 / self.max_fps) as u64);
+
+                        move |event: &TouchDragEvent, phase, window, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+
+                            if event.phase == TouchPhase::Started {
+                                if !is_visible || !thumb_bounds.contains(&event.start_position) {
+                                    return;
+                                }
+                                window.prevent_default();
+                                let pos = event.start_position - thumb_bounds.origin;
+                                scroll_handle.start_drag();
+                                state.set(state.get().with_drag_pos(axis, pos));
+                                cx.notify(view_id);
+                                return;
+                            }
+
+                            if state.get().dragged_axis != Some(axis) {
+                                return;
+                            }
+
+                            match event.phase {
+                                TouchPhase::Moved => {
+                                    cx.stop_propagation();
+                                    let drag_pos = state.get().drag_pos;
+                                    let percentage = (if is_vertical {
+                                        (event.position.y - drag_pos.y - bounds.origin.y)
+                                            / (bounds.size.height - thumb_size)
+                                    } else {
+                                        (event.position.x - drag_pos.x - bounds.origin.x)
+                                            / (bounds.size.width - thumb_size - margin_end)
+                                    })
+                                    .clamp(0., 1.);
+
+                                    let offset = if is_vertical {
+                                        point(
+                                            scroll_handle.offset().x,
+                                            (-(scroll_area_size - container_size) * percentage)
+                                                .clamp(safe_range.start, safe_range.end),
+                                        )
+                                    } else {
+                                        point(
+                                            (-(scroll_area_size - container_size) * percentage)
+                                                .clamp(safe_range.start, safe_range.end),
+                                            scroll_handle.offset().y,
+                                        )
+                                    };
+
+                                    if (scroll_handle.offset().y - offset.y).abs() > px(1.)
+                                        || (scroll_handle.offset().x - offset.x).abs() > px(1.)
+                                    {
+                                        if state.get().last_update.elapsed() > max_fps_duration {
+                                            scroll_handle.set_offset(offset);
+                                            state.set(state.get().with_last_update(Instant::now()));
+                                            cx.notify(view_id);
+                                        }
+                                    }
+                                }
+                                TouchPhase::Ended | TouchPhase::Cancelled => {
+                                    scroll_handle.end_drag();
+                                    state.set(state.get().with_unset_drag_pos(Instant::now()));
+                                    cx.notify(view_id);
+                                }
+                                TouchPhase::Started => {}
                             }
                         }
                     });

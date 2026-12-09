@@ -383,7 +383,13 @@ impl RenderOnce for DatePicker {
         self.state.update(cx, |state, cx| {
             state.set_canlendar_disabled_matcher(window, cx);
         });
-        let month_count = self.number_of_months.max(1) as f32;
+        let narrow = gpui_component_mobile::is_narrow(window);
+        // The calendar shows a single month when narrow.
+        let month_count = if narrow {
+            1.
+        } else {
+            self.number_of_months.max(1) as f32
+        };
 
         // This for keep focus border style, when click on the popup.
         let is_focused = self.focus_handle(cx).contains_focused(window, cx);
@@ -506,8 +512,15 @@ impl RenderOnce for DatePicker {
                                     .gap_3()
                                     .h_full()
                                     .items_start()
+                                    // Presets go above the calendar, not beside it.
+                                    .when(narrow, |this| this.flex_col())
                                     .when_some(self.presets.clone(), |this, presets| {
-                                        this.child(v_flex().my_1().gap_2().justify_end().children(
+                                        let list = if narrow {
+                                            h_flex().flex_wrap().max_w(px(260.))
+                                        } else {
+                                            v_flex().justify_end()
+                                        };
+                                        this.child(list.my_1().gap_2().children(
                                             presets.into_iter().enumerate().map(|(i, preset)| {
                                                 Button::new(("preset", i))
                                                     .small()

@@ -175,7 +175,8 @@ impl RenderOnce for Sheet {
             .map(|this| {
                 // Set the size of the sheet.
                 if placement.is_horizontal() {
-                    this.w(self.size)
+                    // Leave a strip of overlay to tap on a narrow window.
+                    this.w(self.size).max_w(size.width - px(40.))
                 } else {
                     this.h(self.size)
                 }

@@ -1347,6 +1347,19 @@ impl PopupMenu {
                         let (anchor, left) = self.submenu_anchor;
                         let is_bottom_pos =
                             matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
+                        // A narrow window has no room beside the menu, so lay the
+                        // submenu over it. `left` is applied after snapping and
+                        // would otherwise push the submenu off screen.
+                        let (anchor, left) = if gpui_component_mobile::is_narrow(window) {
+                            let anchor = if is_bottom_pos {
+                                Anchor::BottomLeft
+                            } else {
+                                Anchor::TopLeft
+                            };
+                            (anchor, px(24.))
+                        } else {
+                            (anchor, left)
+                        };
                         deferred(
                             anchored()
                                 .anchor(anchor)

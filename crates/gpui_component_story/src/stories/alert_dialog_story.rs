@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement, Render, Styled, Window, div, px,
@@ -306,16 +308,31 @@ impl Render for AlertDialogStory {
                 .child(section("Prevent close").description("Callbacks can keep the dialog open.").child(
                     Button::new("prevent-close").outline().label("Close During Sync").on_click(cx.listener(
                         |_, _, window, cx| {
-                            window.open_alert_dialog(cx, |alert, _, _| {
+                            // Shared with the dialog's builder closure, which GPUI
+                            // re-invokes on every render while the dialog stays
+                            // open, so this reflects each attempt without relying
+                            // solely on the (easy to miss) notification toast.
+                            let blocked_once = Rc::new(Cell::new(false));
+                            window.open_alert_dialog(cx, move |alert, _, _| {
+                                let blocked_once = blocked_once.clone();
+                                let was_blocked = blocked_once.get();
                                 alert
                                     .title("Sync in progress")
                                     .close_button(true)
-                                    .description(
-                                        "Your changes are still syncing. The dialog remains open until syncing finishes.",
+                                    .description(if was_blocked {
+                                        "Still syncing — closing is blocked until it finishes. Try \"Wait\" instead."
+                                    } else {
+                                        "Your changes are still syncing. The dialog remains open until syncing finishes."
+                                    })
+                                    .button_props(
+                                        DialogButtonProps::default()
+                                            .ok_text(if was_blocked { "Still blocked" } else { "Close" })
+                                            .cancel_text("Wait")
+                                            .show_cancel(true),
                                     )
-                                    .button_props(DialogButtonProps::default().ok_text("Close").cancel_text("Wait").show_cancel(true))
-                                    .on_ok(|_, window, cx| {
+                                    .on_ok(move |_, window, cx| {
                                         // Return false to prevent closing
+                                        blocked_once.set(true);
                                         window.push_notification("Cannot close: Process still running", cx);
                                         false
                                     })

@@ -29,6 +29,7 @@ gpui = { workspace = true }
 gpui_macros.workspace = true
 gpui-base.workspace = true
 gpui-component-macros = { workspace = true }
+gpui-component-mobile = { workspace = true }
 # This regular dependency propagates the canonical icon directory from the
 # assets build script into this crate's build script through Cargo DEP metadata.
 gpui-component-assets = { workspace = true }

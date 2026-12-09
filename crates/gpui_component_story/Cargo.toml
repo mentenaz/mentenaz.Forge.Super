@@ -15,6 +15,7 @@ anyhow.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component = { workspace = true }
+gpui-component-mobile = { workspace = true }
 gpui-component-assets.workspace = true
 gpui-fps.workspace = true
 

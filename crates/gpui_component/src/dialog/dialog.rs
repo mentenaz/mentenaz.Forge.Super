@@ -496,7 +496,9 @@ impl RenderOnce for Dialog {
                 window_paddings.top + window_paddings.bottom,
             );
         let y = self.props.margin_top.unwrap_or(view_size.height / 10.) + px(layer_ix as f32 * 16.);
-        let x = view_size.width / 2. - self.props.width / 2.;
+        // Leave a margin when the window is narrower than the dialog.
+        let width = gpui_component_mobile::clamp_to_viewport(self.props.width, view_size.width, px(32.));
+        let x = view_size.width / 2. - width / 2.;
 
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
@@ -587,7 +589,7 @@ impl RenderOnce for Dialog {
                                     .relative()
                                     .left(x)
                                     .top(y)
-                                    .w(self.props.width)
+                                    .w(width)
                                     .when_some(self.props.max_width, |this, w| this.max_w(w))
                                     .child(
                                         v_flex()

@@ -2,12 +2,14 @@ use std::ops::Range;
 
 use crate::{
     IconName, Sizable, Size, StyledExt,
+    button::{Button, ButtonVariants as _},
     group_box::GroupBoxVariant,
-    h_resizable,
+    h_flex, h_resizable,
     input::{Input, InputState},
     resizable_panel,
     setting::{SettingGroup, SettingPage},
     sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
+    v_flex,
 };
 use gpui::{
     App, AppContext as _, Axis, ElementId, Entity, IntoElement, ParentElement as _, Pixels,
@@ -172,6 +174,59 @@ impl Settings {
         }
 
         return div().into_any_element();
+    }
+
+    /// The narrow layout: search and page buttons above the active page, in
+    /// place of a sidebar beside it.
+    fn render_stacked(
+        &self,
+        state: &Entity<SettingsState>,
+        pages: &Vec<SettingPage>,
+        options: &RenderOptions,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let selected_page = state.read(cx).selected_index.page_ix;
+        let search_input = state.read(cx).search_input.clone();
+        let options = options.clone().with_layout(Axis::Vertical);
+
+        v_flex()
+            .size_full()
+            .gap_2()
+            .child(Input::new(&search_input).prefix(IconName::Search))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(pages.iter().enumerate().map(|(page_ix, page)| {
+                        let state = state.clone();
+                        Button::new(("settings-page", page_ix))
+                            .label(page.title.clone())
+                            .small()
+                            .map(|this| {
+                                if page_ix == selected_page {
+                                    this.primary()
+                                } else {
+                                    this.outline()
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                state.update(cx, |state, cx| {
+                                    state.selected_index = SelectIndex {
+                                        page_ix,
+                                        group_ix: None,
+                                    };
+                                    cx.notify();
+                                })
+                            })
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_active_page(state, pages, &options, window, cx)),
+            )
     }
 
     fn render_sidebar(
@@ -431,6 +486,12 @@ impl RenderOnce for Settings {
         let options = RenderOptions::new()
             .with_size(self.size)
             .with_group_variant(self.group_variant);
+        if gpui_component_mobile::is_narrow(window) {
+            return self
+                .render_stacked(&state, &filtered_pages, &options, window, cx)
+                .into_any_element();
+        }
+
         let sidebar_size_range = self.sidebar_size_range.clone();
         let sidebar = self
             .render_sidebar(&state, &filtered_pages, window, cx)
@@ -456,5 +517,6 @@ impl RenderOnce for Settings {
                     self.render_active_page(&state, &filtered_pages, &options, window, cx)
                 })),
             )
+            .into_any_element()
     }
 }

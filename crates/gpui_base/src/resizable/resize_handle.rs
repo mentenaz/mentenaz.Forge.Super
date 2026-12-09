@@ -3,7 +3,8 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     AnyElement, App, Axis, Element, ElementId, Entity, GlobalElementId, InteractiveElement,
     IntoElement, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled as _, TouchDragEvent, TouchPhase, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{AxisExt as _, Side, theme::ActiveTheme as _};
@@ -205,6 +206,46 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                     if state.is_active() {
                         state.set_active(false);
                         window.refresh();
+                    }
+                }
+            });
+
+            // `on_drag` above only fires for a synthesized mouse drag; a real
+            // touch drag is a distinct gesture type (`TouchDragEvent`) that
+            // the platform recognizes instead, so starting (and ending) a
+            // touch resize needs its own listener. The actual continuous
+            // resize-on-move is handled by `ResizePanelGroupElement`, which
+            // mirrors this with its own `TouchDragEvent` listener.
+            window.on_mouse_event({
+                let state = state.clone();
+                let on_drag = self.on_drag.clone();
+                move |ev: &TouchDragEvent, phase, window, cx| {
+                    if !phase.bubble() {
+                        return;
+                    }
+                    match ev.phase {
+                        TouchPhase::Started => {
+                            if bounds.contains(&ev.start_position) {
+                                window.prevent_default();
+                                state.set_active(true);
+                                window.refresh();
+                                if let Some(on_drag) = &on_drag {
+                                    // Only the side effect (marking which
+                                    // panel is resizing) matters here; the
+                                    // constructed preview entity is for the
+                                    // native drag-and-drop visualization and
+                                    // isn't needed for a touch drag.
+                                    let _ = on_drag(&ev.start_position, window, cx);
+                                }
+                            }
+                        }
+                        TouchPhase::Ended | TouchPhase::Cancelled => {
+                            if state.is_active() {
+                                state.set_active(false);
+                                window.refresh();
+                            }
+                        }
+                        TouchPhase::Moved => {}
                     }
                 }
             });

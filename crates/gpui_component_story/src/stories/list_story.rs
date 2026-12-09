@@ -197,8 +197,10 @@ impl RenderOnce for CompanyListItem {
                         },
                     )
                     .child(
-                        h_flex().gap_2().child(
+                        h_flex().flex_1().min_w_0().gap_2().child(
                             v_flex()
+                                .flex_1()
+                                .min_w_0()
                                 .gap_1()
                                 .max_w(px(500.))
                                 .overflow_x_hidden()
@@ -208,6 +210,7 @@ impl RenderOnce for CompanyListItem {
                     )
                     .child(
                         h_flex()
+                            .flex_shrink_0()
                             .gap_2()
                             .items_center()
                             .justify_end()

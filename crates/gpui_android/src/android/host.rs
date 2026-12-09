@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     rc::Rc,
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicPtr, Ordering},
     },
     thread,
@@ -130,7 +130,10 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
                             let gpui_platform: Rc<dyn Platform> = platform_rc.clone();
 
                             let application = Application::with_platform(gpui_platform)
-                                .with_assets(assets.take().expect("assets already consumed"));
+                                .with_assets(assets.take().expect("assets already consumed"))
+                                // Remote images (e.g. Avatar's `.src(url)`) need this; without
+                                // it every request fails against the default NullHttpClient.
+                                .with_http_client(Arc::new(reqwest_client::ReqwestClient::new()));
 
                             let handle = application
                                 .run_embedded(launch.take().expect("GPUI launch already consumed"));

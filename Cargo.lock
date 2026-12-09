@@ -8572,6 +8572,7 @@ dependencies = [
  "gpui-base",
  "gpui-component-assets",
  "gpui-component-macros",
+ "gpui-component-mobile",
  "gpui_macros",
  "html5ever 0.27.0",
  "indoc",
@@ -8628,6 +8629,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-component-mobile"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "gpui-component-story"
 version = "0.5.1"
 dependencies = [
@@ -8642,6 +8650,7 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gpui-component-assets",
+ "gpui-component-mobile",
  "gpui-fps",
  "gpui_platform",
  "gpui_web",
@@ -8691,6 +8700,7 @@ dependencies = [
  "ndk-sys",
  "parking_lot",
  "raw-window-handle",
+ "reqwest_client",
  "rustc-hash 2.1.3",
  "uuid",
 ]
@@ -9715,6 +9725,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "rustls 0.23.46",
+ "rustls-pemfile 2.2.0",
  "rustls-platform-verifier",
  "webpki-roots 1.0.10",
 ]

@@ -215,7 +215,7 @@ impl DescriptionList {
         let mut rows = vec![];
         let mut current_span = 0;
         for item in items.into_iter() {
-            let span = item._span().unwrap_or(columns);
+            let span = item._span().unwrap_or(columns).min(columns);
             if rows.is_empty() {
                 rows.push(vec![]);
             }
@@ -248,7 +248,12 @@ impl Sizable for DescriptionList {
 }
 
 impl RenderOnce for DescriptionList {
-    fn render(self, _: &mut Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+        let columns = if gpui_component_mobile::is_narrow(window) {
+            1
+        } else {
+            self.columns
+        };
         let base_gap = match self.size {
             Size::XSmall | Size::Small => px(2.),
             Size::Medium => px(4.),
@@ -276,7 +281,7 @@ impl RenderOnce for DescriptionList {
         let gap = if self.bordered { px(0.) } else { base_gap };
 
         // Group items by columns
-        let rows = Self::group_item_rows(self.items, self.columns);
+        let rows = Self::group_item_rows(self.items, columns);
         let rows_len = rows.len();
 
         v_flex()
@@ -306,7 +311,9 @@ impl RenderOnce for DescriptionList {
                                     };
 
                                     el.flex_1()
-                                        .flex_basis(relative((span as f32) / (self.columns as f32)))
+                                        .flex_basis(relative(
+                                            (span.min(columns) as f32) / (columns as f32),
+                                        ))
                                         .overflow_x_hidden()
                                         .child(
                                             div()

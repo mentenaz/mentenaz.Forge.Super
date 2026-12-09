@@ -118,6 +118,7 @@ members = [
     "crates/gpui_component_assets",
     "crates/gpui_component_fps",
     "crates/gpui_component_macros",
+    "crates/gpui_component_mobile",
     "crates/gpui_component_story",
     "crates/gpui_flow",
     "crates/gpui_ios",
@@ -457,6 +458,7 @@ gpui-base = { path = "crates/gpui_base" }
 gpui-component = { path = "crates/gpui_component" }
 gpui-component-assets = { path = "crates/gpui_component_assets" }
 gpui-component-macros = { path = "crates/gpui_component_macros" }
+gpui-component-mobile = { path = "crates/gpui_component_mobile" }
 gpui-fps = { path = "crates/gpui_component_fps" }
 grammars = { path = "crates/grammars" }
 hang_telemetry = { path = "crates/hang_telemetry" }

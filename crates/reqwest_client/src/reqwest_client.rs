@@ -31,8 +31,16 @@ impl ReqwestClient {
     /// [`ReqwestClient::proxy_user_agent_and_read_timeout`]); `None` leaves
     /// reads without a timeout.
     fn builder(read_timeout: Option<Duration>) -> reqwest::ClientBuilder {
-        let builder = reqwest::Client::builder()
-            .use_rustls_tls()
+        let builder = reqwest::Client::builder();
+        // `rustls-native-certs`, which the `rustls-tls-native-roots` feature
+        // otherwise uses, does not know where Android keeps its trusted
+        // roots, so every request fails certificate validation
+        // (`UnknownIssuer`) unless a store is supplied explicitly here.
+        #[cfg(target_os = "android")]
+        let builder = builder.use_preconfigured_tls(http_client_tls::tls_config());
+        #[cfg(not(target_os = "android"))]
+        let builder = builder.use_rustls_tls();
+        let builder = builder
             .connect_timeout(Duration::from_secs(10))
             // Detect and drop connections that have silently gone bad on a
             // flaky path (NAT timeouts, resets) instead of reusing them. A

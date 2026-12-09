@@ -1,0 +1,16 @@
+[package]
+description = "Mobile/narrow-window layout helpers for gpui-component."
+license = "Apache-2.0"
+name = "gpui-component-mobile"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+gpui = { workspace = true }
+
+[lints]
+workspace = true

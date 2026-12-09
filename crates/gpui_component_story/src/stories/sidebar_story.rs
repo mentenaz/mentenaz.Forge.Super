@@ -451,9 +451,15 @@ impl Render for SidebarStory {
                 Item::Travel,
             ],
         ];
-        let collapsible = self.collapsible;
-        let icon_collapsed = self.collapsed && collapsible == SidebarCollapsible::Icon;
-        let toggle_collapsed = self.collapsed && collapsible != SidebarCollapsible::None;
+        let narrow = gpui_component_mobile::is_narrow(window);
+        let collapsible = if narrow {
+            SidebarCollapsible::Icon
+        } else {
+            self.collapsible
+        };
+        let collapsed = self.collapsed || narrow;
+        let icon_collapsed = collapsed && collapsible == SidebarCollapsible::Icon;
+        let toggle_collapsed = collapsed && collapsible != SidebarCollapsible::None;
 
         h_flex()
             .on_action(cx.listener(|this, action: &SidebarOption, _, cx| {
@@ -486,7 +492,7 @@ impl Render for SidebarStory {
                 Sidebar::new("sidebar-story")
                     .side(self.side)
                     .collapsible(collapsible)
-                    .collapsed(self.collapsed)
+                    .collapsed(collapsed)
                     .w(px(220.))
                     .gap_0()
                     .header(

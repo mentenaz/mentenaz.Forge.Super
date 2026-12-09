@@ -40,7 +40,9 @@ impl Focusable for SeparatorStory {
 }
 
 impl Render for SeparatorStory {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width =
+            gpui_component_mobile::clamp_to_viewport(px(520.), window.viewport_size().width, px(32.));
         v_flex()
             .gap_6()
             .child(
@@ -48,7 +50,7 @@ impl Render for SeparatorStory {
                     .description(
                         "Separates stacked content, with optional labels and dashed rules.",
                     )
-                    .w(px(520.))
+                    .w(width)
                     .child(
                         v_flex()
                             .gap_4()
@@ -63,7 +65,7 @@ impl Render for SeparatorStory {
             .child(
                 section("Vertical")
                     .description("Separates actions or values arranged in a row.")
-                    .w(px(520.))
+                    .w(width)
                     .child(
                         h_flex()
                             .gap_4()
@@ -77,12 +79,13 @@ impl Render for SeparatorStory {
             .child(
                 section("In Context")
                     .description("Horizontal and vertical rules can structure compact content.")
-                    .w(px(520.))
+                    .w(width)
                     .child(
                         v_flex()
+                            .w_full()
                             .gap_y_4()
                             .child(
-                                v_flex().gap_y_2().child("Hello GPUI Component").child(
+                                v_flex().w_full().gap_y_2().child("Hello GPUI Component").child(
                                     Label::new(DESCRIPTION)
                                         .text_color(cx.theme().muted_foreground)
                                         .text_sm(),

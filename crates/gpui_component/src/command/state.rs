@@ -889,6 +889,16 @@ impl Render for CommandState {
                         }
                     })
                     .max_h(self.options.max_h)
+                    // On a short narrow window, such as a phone with its
+                    // keyboard open, shrink the list so it stays on screen.
+                    .map(|this| {
+                        let available = window.viewport_size().height - px(190.);
+                        if gpui_component_mobile::is_narrow(window) && available < px(300.) {
+                            this.max_h(available.max(px(120.)))
+                        } else {
+                            this
+                        }
+                    })
                     .overflow_hidden()
                     // While a search is in flight the list is empty because the
                     // answer has not arrived, which is not the same as no match.

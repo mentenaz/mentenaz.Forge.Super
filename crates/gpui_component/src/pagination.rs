@@ -175,6 +175,9 @@ impl RenderOnce for Pagination {
 
         BasePagination::new(self.id.clone(), state.clone())
             .h_flex()
+            .max_w_full()
+            .flex_wrap()
+            .justify_center()
             .px_2()
             .py_2()
             .gap_1()

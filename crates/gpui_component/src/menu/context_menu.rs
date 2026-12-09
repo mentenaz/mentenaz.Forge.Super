@@ -3,8 +3,8 @@ use std::{cell::RefCell, rc::Rc};
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, Focusable,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, StyleRefinement, Styled,
-    Subscription, Window, anchored, deferred, div, prelude::FluentBuilder, px,
+    LongPressEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, StyleRefinement,
+    Styled, Subscription, TouchPhase, Window, anchored, deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::menu::PopupMenu;
@@ -265,12 +265,9 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 let shared_state = state.shared_state.clone();
 
                 let hitbox = hitbox.clone();
-                // When right mouse click, to build content menu, and show it at the mouse position.
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase.bubble()
-                        && event.button == MouseButton::Right
-                        && hitbox.is_hovered(window)
-                    {
+                // Build the menu and show it where the pointer or finger is.
+                let open = Rc::new(
+                    move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
                         // Capture the focused element to restore focus to on dismiss.
                         // If focus is still on the previous menu, keep its captured focus.
                         let previous_focus_handle = window.focused(cx).and_then(|focused| {
@@ -289,7 +286,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                             // Set the new position and open the menu
                             shared_state.menu_view = None;
                             shared_state._subscription = None;
-                            shared_state.position = event.position;
+                            shared_state.position = position;
                             shared_state.open = true;
                         }
 
@@ -326,6 +323,30 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                                 }
                             }
                         });
+                    },
+                );
+
+                window.on_mouse_event({
+                    let hitbox = hitbox.clone();
+                    let open = open.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase.bubble()
+                            && event.button == MouseButton::Right
+                            && hitbox.is_hovered(window)
+                        {
+                            open(event.position, window, cx);
+                        }
+                    }
+                });
+                // A long press is how a touch screen right-clicks.
+                window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.phase == TouchPhase::Started
+                        && hitbox.is_hovered(window)
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        open(event.start_position, window, cx);
                     }
                 });
             },

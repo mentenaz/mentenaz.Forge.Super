@@ -1,5 +1,5 @@
 use gpui::{
-    Anchor, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Anchor, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
     Styled as _, Window, div, px, relative,
 };
 use gpui_component::{
@@ -23,24 +23,28 @@ impl HoverCardStory {
 }
 
 impl Render for HoverCardStory {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow_width =
+            gpui_component_mobile::clamp_to_viewport(px(520.), window.viewport_size().width, px(32.));
+        let wide_width =
+            gpui_component_mobile::clamp_to_viewport(px(640.), window.viewport_size().width, px(32.));
         v_flex()
             .w_full()
             .items_center()
             .gap_6()
-            .child(self.render_basic_example(cx))
-            .child(self.render_user_profile_example(cx))
-            .child(self.render_custom_timing_example(cx))
-            .child(self.render_positioning_examples(cx))
+            .child(self.render_basic_example(narrow_width, cx))
+            .child(self.render_user_profile_example(narrow_width, cx))
+            .child(self.render_custom_timing_example(narrow_width, cx))
+            .child(self.render_positioning_examples(wide_width, cx))
     }
 }
 
 impl HoverCardStory {
     /// Basic hover card example
-    fn render_basic_example(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_basic_example(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         section("Default")
             .description("Shows supporting information without changing the current view.")
-            .w(px(520.))
+            .w(width)
             .child(
             HoverCard::new("basic")
                 .trigger(
@@ -70,10 +74,10 @@ impl HoverCardStory {
         )
     }
 
-    fn render_user_profile_example(&self, _: &mut Context<Self>) -> impl IntoElement {
+    fn render_user_profile_example(&self, width: Pixels, _: &mut Context<Self>) -> impl IntoElement {
         section("Rich Content")
             .description("Cards can contain avatars, typography, and structured details.")
-            .w(px(520.))
+            .w(width)
             .child(
                 h_flex()
                     .child("Hover over ")
@@ -112,13 +116,14 @@ impl HoverCardStory {
     }
 
     /// Custom timing configuration example
-    fn render_custom_timing_example(&self, _: &mut Context<Self>) -> impl IntoElement {
+    fn render_custom_timing_example(&self, width: Pixels, _: &mut Context<Self>) -> impl IntoElement {
         section("Timing")
             .description("Open and close delays can match the interaction context.")
-            .w(px(520.))
+            .w(width)
             .child(
                 h_flex()
                     .gap_4()
+                    .flex_wrap()
                     .child(
                         HoverCard::new("fast-open")
                             .open_delay(Duration::from_millis(200))
@@ -137,10 +142,10 @@ impl HoverCardStory {
     }
 
     /// All positioning options
-    fn render_positioning_examples(&self, _: &mut Context<Self>) -> impl IntoElement {
+    fn render_positioning_examples(&self, width: Pixels, _: &mut Context<Self>) -> impl IntoElement {
         section("Position")
             .description("Content can anchor to each side of its trigger.")
-            .w(px(640.))
+            .w(width)
             .child(
                 v_flex()
                     .gap_4()
@@ -149,6 +154,8 @@ impl HoverCardStory {
                     .child(
                         h_flex()
                             .gap_4()
+                            .flex_wrap()
+                            .justify_center()
                             .child(
                                 HoverCard::new("anchor-top-left")
                                     .anchor(Anchor::TopLeft)
@@ -172,6 +179,8 @@ impl HoverCardStory {
                     .child(
                         h_flex()
                             .gap_4()
+                            .flex_wrap()
+                            .justify_center()
                             .child(
                                 HoverCard::new("anchor-bottom-left")
                                     .anchor(Anchor::BottomLeft)

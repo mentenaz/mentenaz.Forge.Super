@@ -65,13 +65,18 @@ impl Focusable for GroupBoxStory {
 }
 
 impl Render for GroupBoxStory {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = gpui_component_mobile::clamp_to_viewport(
+            gpui::px(512.),
+            window.viewport_size().width,
+            gpui::px(32.),
+        );
         v_flex()
             .size_full()
             .items_center()
             .gap_6()
             .child(
-                section("Default").w_128().child(
+                section("Default").w(width).child(
                     GroupBox::new()
                         .title("Email notifications")
                         .child(
@@ -105,7 +110,7 @@ impl Render for GroupBoxStory {
                 ),
             )
             .child(
-                section("Filled").w_128().child(
+                section("Filled").w(width).child(
                     GroupBox::new()
                         .id("activity")
                         .fill()
@@ -113,7 +118,13 @@ impl Render for GroupBoxStory {
                         .child(
                             h_flex()
                                 .justify_between()
-                                .child("Make profile private and hide activity")
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child("Make profile private and hide activity"),
+                                )
                                 .child(
                                     Switch::new("profile-private")
                                         .checked(self.profile_private)
@@ -126,7 +137,13 @@ impl Render for GroupBoxStory {
                         .child(
                             h_flex()
                                 .justify_between()
-                                .child("Include private contributions on my profile")
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child("Include private contributions on my profile"),
+                                )
                                 .child(
                                     Switch::new("private-contributions")
                                         .checked(self.private_contributions)
@@ -140,7 +157,7 @@ impl Render for GroupBoxStory {
                 ),
             )
             .child(
-                section("Outlined").w_128().child(
+                section("Outlined").w(width).child(
                     GroupBox::new()
                         .id("appearance")
                         .outline()
@@ -159,11 +176,17 @@ impl Render for GroupBoxStory {
                 ),
             )
             .child(
-                section("Without Title").w_128().child(
+                section("Without Title").w(width).child(
                     GroupBox::new().outline().child(
                         h_flex()
                             .justify_between()
-                            .child("Make profile private and hide activity")
+                            .gap_2()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child("Make profile private and hide activity"),
+                            )
                             .child(
                                 Switch::new("compact-private")
                                     .checked(self.compact_private)
@@ -176,7 +199,7 @@ impl Render for GroupBoxStory {
                 ),
             )
             .child(
-                section("Custom Style").w_128().child(
+                section("Custom Style").w(width).child(
                     GroupBox::new()
                         .outline()
                         .bg(cx.theme().group_box)

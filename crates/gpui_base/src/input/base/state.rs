@@ -4,6 +4,7 @@
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
 use gpui::TextAlign;
 use gpui::{
+    ScrollSource, TouchPhase,
     Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -344,6 +345,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// The maximum value for [`super::NumberInput`]. See [`Self::max`].
     pub(crate) number_max: Option<f64>,
     pub(crate) scroll_handle: ScrollHandle,
+    /// Whether the touch scroll in progress has moved this input.
+    holds_touch_scroll: bool,
     /// The deferred scroll offset to apply on next layout.
     pub(crate) deferred_scroll_offset: Option<Point<Pixels>>,
     /// The size of the scrollable content.
@@ -639,6 +642,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             last_selected_range: None,
             last_cursor: None,
             scroll_handle: ScrollHandle::new(),
+            holds_touch_scroll: false,
             scroll_size: gpui::size(px(0.), px(0.)),
             editor_scrollbar_snapshot: Cell::new(None),
             editor_paddings: Edges::default(),
@@ -1780,9 +1784,18 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         let old_offset = self.scroll_handle.offset();
         self.update_scroll_offset(Some(old_offset + delta), cx);
+        let moved = self.scroll_handle.offset() != old_offset;
 
-        // Only stop propagation if the offset actually changed
-        if self.scroll_handle.offset() != old_offset {
+        // A swipe that scrolled this input keeps to it, so the momentum left
+        // over at the end of the text does not fling whatever contains it.
+        let is_touch = event.source == ScrollSource::Touch;
+        if is_touch && event.touch_phase == TouchPhase::Started {
+            self.holds_touch_scroll = false;
+        }
+        self.holds_touch_scroll |= is_touch && moved;
+
+        // Otherwise only stop propagation if the offset actually changed
+        if moved || (is_touch && self.holds_touch_scroll) {
             cx.stop_propagation();
         }
 
