@@ -2,6 +2,7 @@ use crate::{
     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
 };
+use scheduler::Instant;
 use smallvec::SmallVec;
 use std::{any::Any, fmt::Debug, ops::Deref, path::PathBuf};
 
@@ -121,6 +122,19 @@ pub struct TouchEvent {
     pub id: TouchId,
     /// The phase of the touch.
     pub phase: TouchPhase,
+    /// When the platform sampled the touch, if it reports it.
+    ///
+    /// The recognizer uses this for velocity estimation and for every gesture
+    /// timer (long press, multi tap, axis unlock). `None` means the platform
+    /// does not timestamp touches and the dispatcher should stamp the event
+    /// when it handles it.
+    ///
+    /// This must be the time the touch happened, not the time it was
+    /// dispatched. Platforms that queue input off-thread lose the real spacing
+    /// between samples if they only record dispatch time: a frame's worth of
+    /// movement then looks like it happened in microseconds, which makes the
+    /// release velocity estimate meaningless.
+    pub time: Option<Instant>,
     /// The position of the touch in window coordinates.
     pub position: Point<Pixels>,
     /// Where the platform predicts the touch will be roughly one frame from

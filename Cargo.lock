@@ -8702,6 +8702,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest_client",
  "rustc-hash 2.1.3",
+ "scheduler",
  "uuid",
 ]
 

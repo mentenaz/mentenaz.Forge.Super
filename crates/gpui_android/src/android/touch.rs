@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use gpui::{PlatformInput, TouchEvent, TouchId, TouchPhase, point, px};
+use scheduler::Instant;
 
 pub const ACTION_DOWN: u32 = 0;
 pub const ACTION_UP: u32 = 1;
@@ -37,6 +38,7 @@ impl AndroidTouchTracker {
         action_index: usize,
         pointers: &[AndroidPointer],
         scale_factor: f32,
+        at: Instant,
     ) -> Vec<PlatformInput> {
         let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
             scale_factor
@@ -73,6 +75,7 @@ impl AndroidTouchTracker {
                     pointer.x,
                     pointer.y,
                     scale,
+                    at,
                 ));
             }
 
@@ -88,6 +91,7 @@ impl AndroidTouchTracker {
                             pointer.x,
                             pointer.y,
                             scale,
+                            at,
                         ));
                     }
                 }
@@ -105,6 +109,7 @@ impl AndroidTouchTracker {
                         pointer.x,
                         pointer.y,
                         scale,
+                        at,
                     ));
                 }
             }
@@ -124,6 +129,7 @@ impl AndroidTouchTracker {
                         touch.x,
                         touch.y,
                         scale,
+                        at,
                     ));
                 }
             }
@@ -134,10 +140,23 @@ impl AndroidTouchTracker {
         events
     }
 
-    fn event(id: TouchId, phase: TouchPhase, x: f32, y: f32, scale: f32) -> PlatformInput {
+    fn event(
+        id: TouchId,
+        phase: TouchPhase,
+        x: f32,
+        y: f32,
+        scale: f32,
+        at: Instant,
+    ) -> PlatformInput {
         PlatformInput::Touch(TouchEvent {
             id,
             phase,
+            // Stamp with the time the event was posted from the Java UI
+            // thread, not the time this render thread got around to draining
+            // it. A stalled frame can delay the drain by tens of milliseconds,
+            // and the recognizer must see the real spacing between samples or
+            // its release-velocity estimate is meaningless.
+            time: Some(at),
             position: point(px(x / scale), px(y / scale)),
             predicted_position: None,
             force: None,

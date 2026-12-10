@@ -538,6 +538,7 @@ impl IosWindowState {
         let event = TouchEvent {
             id,
             phase: touch_phase(touch),
+            time: None,
             position,
             predicted_position: None,
             force: touch_force(touch),

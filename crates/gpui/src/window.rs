@@ -11758,6 +11758,7 @@ mod tests {
                     TouchEvent {
                         id,
                         phase,
+                        time: None,
                         position: point(px(x), px(0.)),
                         predicted_position: None,
                         force: None,

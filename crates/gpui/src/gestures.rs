@@ -514,6 +514,19 @@ const VELOCITY_ASSUME_STOPPED_GAP: Duration = Duration::from_millis(40);
 
 const VELOCITY_MAX_SAMPLES: usize = 20;
 
+/// The shortest time span the velocity estimate will trust, in milliseconds.
+///
+/// Real touch hardware samples at most a few hundred hertz, so the samples of
+/// one gesture are milliseconds apart. A span shorter than this means the
+/// samples were coalesced into a single dispatch burst (queued input drained
+/// on the render thread, for example), and the movement they describe happened
+/// over a real frame, not over the microseconds the timestamps show. Dividing
+/// by that fake elapsed time reports a speed the finger never had — usually
+/// several hundred thousand pixels per second, clamped to the maximum fling,
+/// which sends the content flying. Refusing the estimate turns that into "no
+/// momentum", which is the safe failure.
+const VELOCITY_MIN_SPAN: Duration = Duration::from_millis(2);
+
 /// The portable recognizer behind raw touch input: it watches the
 /// [`TouchEvent`] stream for one touch at a time and resolves it into either
 /// a tap or a pan, following the competition model described in the module
@@ -627,7 +640,12 @@ impl TouchGestureRecognizer {
         &mut self,
         event: &TouchEvent,
     ) -> SmallVec<[RecognizedTouchGesture; 2]> {
-        self.handle_event_at(event, Instant::now())
+        // Prefer the platform's sample time. Falling back to dispatch time is
+        // only correct when the platform hands touches over synchronously;
+        // queued platforms must set `TouchEvent::time`, or a whole frame's
+        // movement is mistaken for a few microseconds of it.
+        let now = event.time.unwrap_or_else(Instant::now);
+        self.handle_event_at(event, now)
     }
 
     fn handle_event_at(
@@ -852,6 +870,16 @@ impl TouchGestureRecognizer {
                         Axis::Horizontal => velocity.y = 0.,
                     }
                     let speed = (velocity.x.powi(2) + velocity.y.powi(2)).sqrt();
+                    // A release speed above the ceiling is the signature of
+                    // coalesced timestamps: real fingers cannot exceed it, so
+                    // the samples must have been compressed into a burst.
+                    if speed > MAX_FLING_VELOCITY {
+                        log::info!(
+                            "touch release estimated {speed:.0}px/s from {} samples; \
+                             expected samples to span real time",
+                            touch.velocity_tracker.len()
+                        );
+                    }
                     let mut release_delta = event.position - touch.emitted_position;
                     lock_delta_to_axis(&mut release_delta, axis);
                     if speed >= self.tuning.min_fling_velocity {
@@ -1099,6 +1127,10 @@ impl VelocityTracker {
         self.samples.back().map(|(time, _)| *time)
     }
 
+    fn len(&self) -> usize {
+        self.samples.len()
+    }
+
     /// The velocity at the newest sample, in pixels per second.
     ///
     /// Fits a second-degree polynomial by least squares over the trailing
@@ -1136,6 +1168,13 @@ impl VelocityTracker {
             ((values.first().copied().unwrap_or(0.) - values.last().copied().unwrap_or(0.))
                 / elapsed) as f32
         };
+        // Coalesced input (a queue drained in one burst) gives samples that are
+        // microseconds apart while their positions span a whole frame. The
+        // quotient below would then be a speed that never existed. Demand a
+        // span that real sampling could produce before trusting any estimate.
+        if -times_seconds.last().copied().unwrap_or(0.) < VELOCITY_MIN_SPAN.as_secs_f64() {
+            return Point::default();
+        }
         if times_seconds.len() < 3 {
             return point(endpoint_estimate(&horizontal), endpoint_estimate(&vertical));
         }
@@ -2323,9 +2362,83 @@ mod tests {
         TouchEvent {
             id,
             phase,
+            time: None,
             position: point(px(x), px(y)),
             predicted_position: None,
             force: None,
         }
+    }
+
+    #[test]
+    fn velocity_rejects_a_coalesced_dispatch_burst() {
+        // A frame's worth of movement posted and then drained in one burst.
+        // The positions are right, but the timestamps are microseconds apart,
+        // which is faster than any touch hardware can sample.
+        let now = Instant::now();
+        let mut tracker = VelocityTracker::default();
+        for step in 0..6 {
+            tracker.push(
+                now + Duration::from_micros(step * 40),
+                point(px(100.), px(300. - step as f32 * 12.)),
+            );
+        }
+
+        assert_eq!(
+            tracker.velocity(),
+            Point::default(),
+            "coalesced samples must not produce a release velocity"
+        );
+    }
+
+    #[test]
+    fn velocity_uses_real_sample_spacing() {
+        // 12px every 8ms is 1500px/s. Real spacing must still be measured.
+        let now = Instant::now();
+        let mut tracker = VelocityTracker::default();
+        for step in 0..6 {
+            tracker.push(
+                now + Duration::from_millis(step * 8),
+                point(px(100.), px(300. - step as f32 * 12.)),
+            );
+        }
+
+        let velocity = tracker.velocity();
+        assert!(
+            (-1600.0..=-1400.0).contains(&velocity.y),
+            "expected about -1500px/s, got {velocity:?}"
+        );
+        assert!(
+            velocity.x.abs() < 0.001,
+            "expected no x motion, got {velocity:?}"
+        );
+    }
+
+    #[test]
+    fn event_time_drives_velocity_not_dispatch_time() {
+        // The same gesture recognized once with per-sample `time` stamps: the
+        // recognizer must use them, so a fast flick flings at its real speed
+        // even though every event is handled in the same instant.
+        let mut recognizer = TouchGestureRecognizer::new(GestureTuning::default());
+        let start = Instant::now();
+
+        let mut started = touch_event(TouchId(1), TouchPhase::Started, 100., 300.);
+        started.time = Some(start);
+        recognizer.handle_event(&started);
+
+        for step in 1..=5u32 {
+            let mut moved =
+                touch_event(TouchId(1), TouchPhase::Moved, 100., 300. - step as f32 * 12.);
+            moved.time = Some(start + Duration::from_millis(u64::from(step) * 8));
+            recognizer.handle_event(&moved);
+        }
+
+        let mut ended = touch_event(TouchId(1), TouchPhase::Ended, 100., 240.);
+        ended.time = Some(start + Duration::from_millis(48));
+        recognizer.handle_event(&ended);
+
+        assert!(
+            recognizer.has_momentum(),
+            "a 1500px/s flick should start momentum"
+        );
     }
 }

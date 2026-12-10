@@ -272,6 +272,7 @@ impl WebWindowInner {
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
                     phase: TouchPhase::Started,
+                    time: None,
                     position,
                     predicted_position: None,
                     force: None,
@@ -345,6 +346,7 @@ impl WebWindowInner {
                 let dispatch_result = this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
                     phase: TouchPhase::Ended,
+                    time: None,
                     position,
                     predicted_position: None,
                     force: None,
@@ -461,6 +463,7 @@ impl WebWindowInner {
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
                     phase: TouchPhase::Cancelled,
+                    time: None,
                     position: pointer_position_in_element(&event),
                     predicted_position: None,
                     force: None,
@@ -595,6 +598,7 @@ impl WebWindowInner {
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,
                     phase: TouchPhase::Moved,
+                    time: None,
                     position,
                     predicted_position: predicted_pointer_position(&event, position),
                     force: None,

@@ -6,12 +6,13 @@ use std::{
         atomic::{AtomicBool, AtomicPtr, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use super::touch::{AndroidPointer, AndroidTouchTracker};
 use gpui::{App, Application, AssetSource, Platform, PlatformInput, TouchPhase};
 use ndk::native_window::NativeWindow;
+use scheduler::Instant;
 
 use super::{dispatcher::AndroidDispatcher, keyboard::TextEvent, platform::AndroidPlatform};
 
@@ -30,6 +31,9 @@ enum Command {
         action: u32,
         action_index: usize,
         pointers: Vec<AndroidPointer>,
+        /// When the touch was posted, i.e. when the Java UI thread received
+        /// it. Not when the render thread drained the queue.
+        at: Instant,
     },
 }
 
@@ -37,16 +41,34 @@ static COMMANDS: OnceLock<Mutex<VecDeque<Command>>> = OnceLock::new();
 static STARTED: OnceLock<()> = OnceLock::new();
 static SURFACE_RELEASED: AtomicBool = AtomicBool::new(true);
 static CURRENT_SURFACE: AtomicPtr<ndk_sys::ANativeWindow> = AtomicPtr::new(std::ptr::null_mut());
+static RENDER_LOOPER: AtomicPtr<ndk_sys::ALooper> = AtomicPtr::new(std::ptr::null_mut());
 
 fn commands() -> &'static Mutex<VecDeque<Command>> {
     COMMANDS.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 fn post(command: Command) {
-    commands()
-        .lock()
-        .expect("Android host command queue poisoned")
-        .push_back(command);
+    let queued = {
+        let mut queue = commands()
+            .lock()
+            .expect("Android host command queue poisoned");
+        queue.push_back(command);
+        queue.len() == 1
+    };
+
+    // The render thread sleeps in `ALooper_pollOnce` between frames. Without a
+    // wakeup a touch would wait out the whole poll timeout before it is even
+    // seen, and by then a frame's worth of movement has piled up in the queue.
+    // Waking on the transition from empty to non-empty keeps input latency at
+    // "as soon as the render thread can run" instead of "up to 16ms later".
+    if queued {
+        let looper = RENDER_LOOPER.load(Ordering::Acquire);
+        if !looper.is_null() {
+            unsafe {
+                ndk_sys::ALooper_wake(looper);
+            }
+        }
+    }
 }
 
 pub fn start<F>(assets: impl AssetSource + Send, launch: F)
@@ -71,6 +93,7 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
         !looper.is_null(),
         "ALooper_prepare failed on GPUI render thread"
     );
+    RENDER_LOOPER.store(looper, Ordering::Release);
 
     log::info!("GPUI Android render thread started");
 
@@ -80,13 +103,21 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
     let mut touch_tracker = AndroidTouchTracker::default();
     let mut application_handle = None;
     let mut launch = Some(launch);
+    // Rolling per-window frame stats. A frame over a couple of vsync periods
+    // is what lets a batch of touch moves pile up and makes a drag look like it
+    // teleports, so surface it at info level instead of making people guess.
+    let mut stats_started = Instant::now();
+    let mut slow_frames = 0u32;
+    let mut worst_frame_ms = 0f32;
 
     loop {
+        let frame_started = Instant::now();
         let pending: Vec<Command> = commands()
             .lock()
             .expect("Android host command queue poisoned")
             .drain(..)
             .collect();
+        let pending_count = pending.len();
 
         for command in pending {
             match command {
@@ -158,6 +189,7 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
                             0,
                             &[],
                             platform.scale_factor(),
+                            Instant::now(),
                         );
 
                         for event in events {
@@ -175,6 +207,7 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
                     action,
                     action_index,
                     pointers,
+                    at,
                 } => {
                     if let Some(platform) = platform.as_ref() {
                         let events = touch_tracker.process(
@@ -182,6 +215,7 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
                             action_index,
                             &pointers,
                             platform.scale_factor(),
+                            at,
                         );
 
                         for event in events {
@@ -212,6 +246,23 @@ fn render_thread(assets: impl AssetSource, launch: Launch) {
 
         if let Some(platform) = platform.as_ref() {
             platform.request_frame();
+        }
+
+        let frame_ms = frame_started.elapsed().as_secs_f32() * 1000.;
+        if frame_ms > 32. {
+            slow_frames += 1;
+            worst_frame_ms = worst_frame_ms.max(frame_ms);
+        }
+        if stats_started.elapsed() >= Duration::from_secs(2) {
+            if slow_frames > 0 {
+                log::info!(
+                    "frame stats: {slow_frames} frame(s) over 32ms in the last 2s, \
+                     worst {worst_frame_ms:.1}ms, last had {pending_count} queued command(s)"
+                );
+            }
+            stats_started = Instant::now();
+            slow_frames = 0;
+            worst_frame_ms = 0.;
         }
 
         unsafe {
@@ -257,10 +308,17 @@ pub fn surface_destroyed() -> bool {
 
 /// Queue Android motion-event data for processing on the GPUI render thread.
 pub fn motion_event(action: u32, action_index: usize, pointers: Vec<AndroidPointer>) {
+    // Timestamp before taking the queue lock: this runs on the Java UI thread
+    // the moment the touch is delivered, which is the closest thing to the
+    // hardware sample time that a queued platform can offer. The render thread
+    // may not drain this for a whole frame, and that delay must not be counted
+    // as time the finger spent moving.
+    let at = Instant::now();
     post(Command::Touch {
         action,
         action_index,
         pointers,
+        at,
     });
 }
 

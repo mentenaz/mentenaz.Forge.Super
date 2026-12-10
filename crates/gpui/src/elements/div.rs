@@ -5099,6 +5099,7 @@ mod tests {
                     TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Started,
+                        time: None,
                         position: touch_position,
                         predicted_position: None,
                         force: None,
@@ -5125,6 +5126,7 @@ mod tests {
                     TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Moved,
+                        time: None,
                         position: moved_position,
                         predicted_position: None,
                         force: None,
@@ -5146,6 +5148,7 @@ mod tests {
                     TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Ended,
+                        time: None,
                         position: moved_position,
                         predicted_position: None,
                         force: None,
@@ -5539,6 +5542,7 @@ mod tests {
                 let started = TouchEvent {
                     id: TouchId(1),
                     phase: TouchPhase::Started,
+                    time: None,
                     position: point(px(75.), px(75.)),
                     force: None,
                     predicted_position: None,
@@ -5597,6 +5601,7 @@ mod tests {
                         TouchEvent {
                             id,
                             phase,
+                            time: None,
                             position: point(px(75.), px(vertical_position)),
                             predicted_position: None,
                             force: None,
