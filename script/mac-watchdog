@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+#
+# Retries the macOS .dmg builds of the newest release when GitHub had no free Apple
+# runner for them. Run by .github/workflows/mac_watchdog.yml every 30 minutes.
+#
+# GitHub often cancels a macOS job after 15 minutes with "The job was not acquired by
+# Runner of type hosted" when it has no free Apple runner; the job never starts, so
+# the release is left without its .dmg. Over the last dozen releases only a quarter got
+# both disk images. For the newest dev-v* tag and each Mac build, this:
+#
+#   1. does nothing if the .dmg is already attached to the release;
+#   2. does nothing if a run of that workflow for the tag is queued or running;
+#   3. starts a new run if there is none yet, or if the last one was cancelled or failed
+#      without running a single step (no runner was ever assigned);
+#   4. reports an error, and does not start anything, if the last run did run steps
+#      and failed (a build problem, which retrying would only repeat), if the .dmg is
+#      still missing after a run that succeeded, or after MAX_ATTEMPTS runs.
+#
+# It only looks at the newest tag, only while its release is younger than
+# MAX_AGE_HOURS, and not once a stable release exists for that build (a .dmg is
+# attached to the edge release only, so it would never reach the stable one).
+#
+# It never promotes anything. Promote release is a manual decision.
+#
+# Only `gh` is needed: every filter below is gh's own --jq, so it runs the same on a
+# machine without jq.
+#
+# Environment:
+#   GH_REPO         owner/name of the repository (required); GH_TOKEN for gh
+#   DRY_RUN=1       print what would be started and start nothing
+#   MAX_ATTEMPTS    runs allowed per workflow and tag (default 8)
+#   MAX_AGE_HOURS   ignore a release older than this (default 72)
+#   DISPATCH_REF    ref the workflows are started from (default main)
+
+set -euo pipefail
+
+: "${GH_REPO:?GH_REPO must be set, for example mentenaz/mentenaz.Forge.Super}"
+DRY_RUN="${DRY_RUN:-0}"
+MAX_ATTEMPTS="${MAX_ATTEMPTS:-8}"
+MAX_AGE_HOURS="${MAX_AGE_HOURS:-72}"
+DISPATCH_REF="${DISPATCH_REF:-main}"
+
+problems=0
+
+say() { printf '%s\n' "$*"; }
+
+# An error annotation shows in the run's summary; the script exits non-zero at the
+# end so the failed run notifies the repository owner.
+problem() {
+  printf '::error::%s\n' "$*"
+  problems=$((problems + 1))
+}
+
+# The newest edge tag by build number. Tags are read from the repository, not from
+# releases: a release only exists once the Windows and Linux builds have published it.
+# (Output is captured into variables before it is searched: `grep -q` in a pipeline
+# can end the pipeline early and fail it under pipefail.)
+refs="$(gh api "repos/${GH_REPO}/git/matching-refs/tags/dev-v" --paginate --jq '.[].ref')"
+build="$(printf '%s\n' "$refs" | sed -n 's#^refs/tags/dev-v\([0-9][0-9]*\)$#\1#p' | sort -n | tail -n 1)"
+if [ -z "$build" ]; then
+  say "No dev-v* tags yet. Nothing to do."
+  exit 0
+fi
+# Digits only, so it is safe to put into the filters below.
+tag="dev-v${build}"
+say "Newest edge tag: ${tag}"
+
+release_tags="$(gh release list -R "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName')"
+if grep -Eq "^v[0-9]+\.[0-9]+\.[0-9]+\.${build}\$" <<<"$release_tags"; then
+  say "${tag} already has a stable release. A .dmg attached now would not reach it. Nothing to do."
+  exit 0
+fi
+
+if ! published="$(gh release view "$tag" -R "$GH_REPO" --json publishedAt --jq '.publishedAt' 2>/dev/null)"; then
+  say "${tag} has no published release yet (the Windows and Linux builds are still running, or failed). Nothing to do."
+  exit 0
+fi
+
+age_hours=$(( ( $(date -u +%s) - $(date -u -d "$published" +%s) ) / 3600 ))
+if [ "$age_hours" -gt "$MAX_AGE_HOURS" ]; then
+  say "The ${tag} release is ${age_hours} hours old (limit ${MAX_AGE_HOURS}). Nothing to do."
+  exit 0
+fi
+say "Release ${tag} was published ${age_hours} hours ago."
+
+# check_target <workflow file> <.dmg name> [extra "-f key=value" arguments for the run]
+check_target() {
+  local workflow="$1" asset="$2"
+  shift 2
+  local extra=("$@")
+
+  local attached
+  attached="$(gh release view "$tag" -R "$GH_REPO" --json assets \
+    --jq "[.assets[].name] | index(\"${asset}\") != null")"
+  if [ "$attached" = "true" ]; then
+    say "${asset}: attached."
+    return 0
+  fi
+  say "${asset}: missing from ${tag}."
+
+  # Runs of this workflow that belong to the tag: started by the tag push (the run's
+  # branch is the tag) or by hand or by this script (the run name carries the tag).
+  # One line comes back: <runs for the tag> <of them not finished> <newest run id> <its conclusion>
+  local filter summary attempts active last_id last_conclusion
+  filter='[ .[] | select(.headBranch == "TAG" or (.displayTitle | test("(^| )TAG( |$)"))) ]
+    | sort_by(.createdAt) | reverse
+    | "\(length) \([ .[] | select(.status != "completed") ] | length) \(.[0].databaseId // 0) \(.[0].conclusion // "none")"'
+  filter="${filter//TAG/$tag}"
+  summary="$(gh run list -R "$GH_REPO" --workflow "$workflow" --limit 100 \
+    --json databaseId,status,conclusion,headBranch,displayTitle,createdAt --jq "$filter")"
+  read -r attempts active last_id last_conclusion <<<"$summary"
+  last_conclusion="${last_conclusion:-none}"
+
+  if [ "$active" -gt 0 ]; then
+    say "  a ${workflow} run for ${tag} is queued or running. Waiting for it."
+    return 0
+  fi
+  if [ "$attempts" -ge "$MAX_ATTEMPTS" ]; then
+    problem "${asset} is still missing from ${tag} after ${attempts} runs of ${workflow}. Giving up; start it by hand once the cause is clear."
+    return 0
+  fi
+
+  if [ "$attempts" -gt 0 ]; then
+    # A run that never got a runner has a "build" job with no steps at all.
+    local steps
+    steps="$(gh api "repos/${GH_REPO}/actions/runs/${last_id}/jobs" \
+      --jq '[.jobs[] | select(.name == "build") | (.steps | length)] | first // 0')"
+    case "$last_conclusion" in
+      success)
+        problem "The last ${workflow} run (${last_id}) for ${tag} succeeded but ${asset} is not attached, so its attach step failed or was skipped. Not retrying automatically: a retry would rebuild for hours."
+        return 0
+        ;;
+      cancelled | failure | timed_out)
+        if [ "$steps" -gt 0 ]; then
+          problem "The last ${workflow} run (${last_id}) for ${tag} ended ${last_conclusion} after running ${steps} steps. That is a build problem, not a missing runner, so it is not retried."
+          return 0
+        fi
+        say "  the last run (${last_id}) ended ${last_conclusion} without running a step (no runner was assigned)."
+        ;;
+      *)
+        problem "The last ${workflow} run (${last_id}) for ${tag} ended '${last_conclusion}'. Not retrying."
+        return 0
+        ;;
+    esac
+  else
+    say "  no ${workflow} run for ${tag} exists yet."
+  fi
+
+  if [ "$DRY_RUN" = "1" ]; then
+    say "  DRY RUN: would start: gh workflow run ${workflow} --ref ${DISPATCH_REF} -f tag=${tag} ${extra[*]:-}"
+    return 0
+  fi
+  gh workflow run "$workflow" -R "$GH_REPO" --ref "$DISPATCH_REF" -f "tag=${tag}" "${extra[@]}"
+  say "  started ${workflow} for ${tag} (run $((attempts + 1)) of at most ${MAX_ATTEMPTS})."
+}
+
+check_target build_macos.yml Mentenaz-Forge-Super-aarch64.dmg -f architecture=aarch64
+check_target build_macos_intel.yml Mentenaz-Forge-Super-x86_64.dmg
+
+if [ "$problems" -gt 0 ]; then
+  exit 1
+fi

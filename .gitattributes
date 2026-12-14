@@ -6,3 +6,6 @@ crates/zed/resources/windows/zed.sh text eol=lf
 
 # Git hooks are run by sh, which does not accept CRLF line endings
 script/git-hooks/* text eol=lf
+
+# Run by .github/workflows/mac_watchdog.yml with bash on Linux
+script/mac-watchdog text eol=lf

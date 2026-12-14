@@ -1,0 +1,56 @@
+# Retries the macOS .dmg builds of the newest release when GitHub had no free Apple runner.
+#
+# GitHub often cancels a macOS job after 15 minutes with "not acquired by Runner" and the
+# release is left without its .dmg. Every 30 minutes this looks at the newest dev-v* tag
+# and, for each Mac build whose .dmg is not on the release yet and that has no run queued
+# or running, starts it again. The rules, the limits and the reasons it will not retry a
+# real build failure are in script/mac-watchdog.
+#
+# It never promotes a release: Promote release stays a manual step, and it now requires
+# both .dmg files unless told otherwise, so the order is: this fills in the Mac builds,
+# you test, then you promote.
+#
+# Run by hand with "dry_run" ticked (the default) to see what it would do.
+name: mac_watchdog
+
+run-name: mac_watchdog${{ inputs.dry_run && ' (dry run)' || '' }}
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only report what would be started"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  # Starting a workflow run (gh workflow run) and reading the runs.
+  actions: write
+
+# One check at a time, and a check never cancels another.
+concurrency:
+  group: mac_watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: script/mac-watchdog
+          sparse-checkout-cone-mode: false
+
+      - name: Check the newest release's Mac builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # A scheduled run has no inputs, so it is a real run.
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: bash script/mac-watchdog

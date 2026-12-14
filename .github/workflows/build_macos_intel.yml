@@ -24,6 +24,10 @@
 # Apple Silicon one, so its website sync matters: it records this .dmg on the site too.
 name: build_macos_intel
 
+# Names each run after its tag, so mac_watchdog.yml can tell which runs belong to which
+# tag (a run started by hand carries the tag only as an input).
+run-name: build_macos_intel ${{ inputs.tag || github.ref_name }}
+
 on:
   push:
     tags:

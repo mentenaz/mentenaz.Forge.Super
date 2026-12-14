@@ -18,6 +18,10 @@
 # tag attaches it again.
 name: build_macos
 
+# Names each run after its tag and architecture, so mac_watchdog.yml can tell which
+# runs belong to which tag (a run started by hand carries the tag only as an input).
+run-name: build_macos ${{ inputs.tag || github.ref_name }} (${{ inputs.architecture || 'aarch64' }})
+
 on:
   push:
     tags:
