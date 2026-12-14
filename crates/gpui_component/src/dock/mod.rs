@@ -572,33 +572,32 @@ mod tests {
 
     #[gpui::test]
     fn split_with_sizes_adds_each_child_once(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            cx.set_global(crate::Theme::default());
-            cx.open_window(Default::default(), |window, cx| {
-                let dock_area = cx.new(|cx| DockArea::new("test-dock", None, window, cx));
-                let weak_dock_area = dock_area.downgrade();
-                let children = vec![
-                    DockItem::tabs(Vec::new(), &weak_dock_area, window, cx),
-                    DockItem::tabs(Vec::new(), &weak_dock_area, window, cx),
-                ];
+        cx.update(|cx| cx.set_global(crate::Theme::default()));
+        // The test context's own `open_window` builds the window synchronously;
+        // `App::open_window` now returns a task.
+        cx.open_window(gpui::size(gpui::px(800.), gpui::px(600.)), |window, cx| {
+            let dock_area = cx.new(|cx| DockArea::new("test-dock", None, window, cx));
+            let weak_dock_area = dock_area.downgrade();
+            let children = vec![
+                DockItem::tabs(Vec::new(), &weak_dock_area, window, cx),
+                DockItem::tabs(Vec::new(), &weak_dock_area, window, cx),
+            ];
 
-                let split = DockItem::split_with_sizes(
-                    Axis::Horizontal,
-                    children,
-                    vec![None, None],
-                    &weak_dock_area,
-                    window,
-                    cx,
-                );
+            let split = DockItem::split_with_sizes(
+                Axis::Horizontal,
+                children,
+                vec![None, None],
+                &weak_dock_area,
+                window,
+                cx,
+            );
 
-                let DockItem::Split { view, .. } = split else {
-                    unreachable!("split_with_sizes must return DockItem::Split");
-                };
-                assert_eq!(view.read(cx).panels_len(), 2);
+            let DockItem::Split { view, .. } = split else {
+                unreachable!("split_with_sizes must return DockItem::Split");
+            };
+            assert_eq!(view.read(cx).panels_len(), 2);
 
-                cx.new(|cx| crate::Root::new(dock_area, window, cx))
-            })
-            .unwrap();
+            crate::Root::new(dock_area, window, cx)
         });
     }
 }

@@ -600,19 +600,19 @@ ztracing_macro = { path = "crates/ztracing_macro" }
 # and two upstream fixes Android needs (the priority queue on every target, and touch
 # timestamps). To move to a newer Zed, rebuild that branch on the new pin and change every `rev`.
 
-gpui = { git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be", default-features = false }
-gpui_macros = { package = "gpui-macros", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be", default-features = false }
-gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-http_client = { package = "gpui_http_client", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-refineable = { package = "gpui_refineable", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-sum_tree = { package = "gpui_sum_tree", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
+gpui = { git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b", default-features = false }
+gpui_macros = { package = "gpui-macros", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b", default-features = false }
+gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+http_client = { package = "gpui_http_client", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+refineable = { package = "gpui_refineable", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+sum_tree = { package = "gpui_sum_tree", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
 # Names our own crates (gpui_android, the component gallery) already use, kept as aliases so
 # their code does not change.
-gpui_web = { package = "gpui_platform_web", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be", default-features = false }
-gpui_wgpu = { package = "gpui_renderer_wgpu", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
-scheduler = { package = "gpui_scheduler", git = "https://github.com/mentenaz/gpui", rev = "b373573624e21cb1e56714e11873c5ed60a9a0be" }
+gpui_web = { package = "gpui_platform_web", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b", default-features = false }
+gpui_wgpu = { package = "gpui_renderer_wgpu", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
+scheduler = { package = "gpui_scheduler", git = "https://github.com/mentenaz/gpui", rev = "48f208f161fbc09581c005cbe95c44a0ef6cbf2b" }
 
 #
 # External crates

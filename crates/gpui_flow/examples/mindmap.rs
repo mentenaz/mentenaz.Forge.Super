@@ -320,7 +320,7 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1200.0), px(800.0)), cx);
 
-        cx.open_window(
+        let open_window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
@@ -457,7 +457,13 @@ fn main() {
                     edit_buffer: String::new(),
                 })
             },
-        )
-        .expect("Failed to open window");
+        );
+        // `open_window` returns a task, and dropping it before it finishes cancels the
+        // request, so keep it running. A failure is fatal, as it was when this call
+        // was synchronous.
+        cx.spawn(async move |_| {
+            open_window.await.expect("Failed to open window");
+        })
+        .detach();
     });
 }

@@ -4,13 +4,12 @@
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
 use gpui::TextAlign;
 use gpui::{
-    ScrollSource, TouchPhase,
     Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
-    Styled as _, Subscription, UTF16Selection, Window, actions, div, point,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Render, ScrollEvent, ScrollHandle, ScrollSource,
+    SharedString, Styled as _, Subscription, TouchPhase, UTF16Selection, Window, actions, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
 use serde::Deserialize;
@@ -3164,8 +3163,10 @@ mod tests {
         ) -> Self {
             let mut input: Option<Entity<InputBaseState<M>>> = None;
 
-            let window = cx.update(|cx| {
-                cx.open_window(Default::default(), |window, cx| {
+            // The test context's own `open_window` builds the window synchronously;
+            // `App::open_window` now returns a task.
+            let window =
+                cx.open_window(gpui::size(gpui::px(800.), gpui::px(600.)), |window, cx| {
                     // Set up the theme first
                     cx.set_global(Theme::default());
                     // Initialize input keybindings
@@ -3173,10 +3174,8 @@ mod tests {
 
                     input = Some(cx.new(|cx| make(window, cx)));
 
-                    cx.new(|_| TestRoot(input.clone().unwrap()))
-                })
-                .unwrap()
-            });
+                    TestRoot(input.clone().unwrap())
+                });
 
             Self {
                 input: input.clone().unwrap(),

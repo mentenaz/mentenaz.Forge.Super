@@ -35,11 +35,19 @@ mod android {
         gpui_android::android::host::start(Assets, move |cx: &mut App| {
             gpui_component_story::init(cx);
 
-            cx.open_window(WindowOptions::default(), |window, cx| {
+            let open_window = cx.open_window(WindowOptions::default(), move |window, cx| {
                 let gallery = cx.new(|cx| Gallery::new(initial, window, cx));
                 cx.new(|cx| Root::new(gallery, window, cx))
+            });
+            // `open_window` returns a task, and dropping it before it finishes cancels the
+            // request, so keep it running. A failure here is fatal, as it was when this
+            // call was synchronous.
+            cx.spawn(async move |_| {
+                open_window
+                    .await
+                    .expect("Failed to open initial GPUI Android window");
             })
-            .expect("Failed to open initial GPUI Android window");
+            .detach();
 
             cx.activate(true);
         });

@@ -937,29 +937,28 @@ mod tests {
         let mut editor = None;
         let mut other_focus = None;
         let mut otp = None;
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                let state = cx.new(|cx| InputState::new(window, cx));
-                let textarea_state = cx.new(|cx| crate::input::TextareaState::new(window, cx));
-                let editor_state =
-                    cx.new(|cx| crate::input::EditorState::new(window, cx).language("rust"));
-                let otp_state = cx.new(|cx| gpui_base::OtpState::new(6, window, cx));
-                input = Some(state.clone());
-                textarea = Some(textarea_state.clone());
-                editor = Some(editor_state.clone());
-                otp = Some(otp_state.clone());
-                let other = cx.focus_handle();
-                other_focus = Some(other.clone());
-                let probe = cx.new(|_| Probe {
-                    input: state,
-                    textarea: textarea_state,
-                    editor: editor_state,
-                    otp: otp_state,
-                    other,
-                });
-                cx.new(|cx| Root::new(probe, window, cx))
-            })
-            .unwrap()
+        // The test context's own `open_window` builds the window synchronously;
+        // `App::open_window` now returns a task.
+        let window = cx.open_window(gpui::size(gpui::px(800.), gpui::px(600.)), |window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx));
+            let textarea_state = cx.new(|cx| crate::input::TextareaState::new(window, cx));
+            let editor_state =
+                cx.new(|cx| crate::input::EditorState::new(window, cx).language("rust"));
+            let otp_state = cx.new(|cx| gpui_base::OtpState::new(6, window, cx));
+            input = Some(state.clone());
+            textarea = Some(textarea_state.clone());
+            editor = Some(editor_state.clone());
+            otp = Some(otp_state.clone());
+            let other = cx.focus_handle();
+            other_focus = Some(other.clone());
+            let probe = cx.new(|_| Probe {
+                input: state,
+                textarea: textarea_state,
+                editor: editor_state,
+                otp: otp_state,
+                other,
+            });
+            Root::new(probe, window, cx)
         });
         let input = input.unwrap();
         let textarea = textarea.unwrap();

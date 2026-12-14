@@ -404,14 +404,13 @@ mod tests {
         cx.update(crate::init);
 
         let mut created: Option<Entity<InputState>> = None;
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.set_global(Theme::default());
-                let state = cx.new(|cx| InputState::new(window, cx).step(1.));
-                created = Some(state.clone());
-                cx.new(|_| StepperHarness { state })
-            })
-            .unwrap()
+        // The test context's own `open_window` builds the window synchronously;
+        // `App::open_window` now returns a task.
+        let window = cx.open_window(gpui::size(gpui::px(800.), gpui::px(600.)), |window, cx| {
+            cx.set_global(Theme::default());
+            let state = cx.new(|cx| InputState::new(window, cx).step(1.));
+            created = Some(state.clone());
+            StepperHarness { state }
         });
         let state = created.unwrap();
         let cx = &mut VisualTestContext::from_window(window.into(), cx);

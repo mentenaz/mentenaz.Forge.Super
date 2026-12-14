@@ -523,10 +523,18 @@ pub fn run(app: Application, component: impl Into<String>) {
             window_bounds: Some(WindowBounds::centered(None, size(px(840.), px(640.)), cx)),
             ..WindowOptions::default()
         };
-        cx.open_window(options, move |window, cx| {
+        let open_window = cx.open_window(options, move |window, cx| {
             cx.new(|cx| BaseShowcase::new(component, window, cx))
+        });
+        // `open_window` returns a task, and dropping it before it finishes cancels the
+        // request, so keep it running. A failure is fatal, as it was when this call
+        // was synchronous.
+        cx.spawn(async move |_| {
+            open_window
+                .await
+                .expect("failed to open gpui-base example window");
         })
-        .expect("failed to open gpui-base example window");
+        .detach();
         cx.activate(true);
     });
 }
@@ -541,10 +549,16 @@ pub fn run_embedded(app: Application, component: impl Into<String>) -> gpui::App
                 include_bytes!("../../../story-web/fonts/Inter-Regular.ttf").as_slice(),
             )])
             .expect("failed to load gpui-base example font");
-        cx.open_window(WindowOptions::default(), move |window, cx| {
+        let open_window = cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| BaseShowcase::new(component, window, cx))
+        });
+        // See `run`: the task must stay alive, and a failure is fatal.
+        cx.spawn(async move |_| {
+            open_window
+                .await
+                .expect("failed to open gpui-base example window");
         })
-        .expect("failed to open gpui-base example window");
+        .detach();
         cx.activate(true);
     })
 }

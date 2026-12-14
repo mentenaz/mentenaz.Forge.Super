@@ -1648,14 +1648,13 @@ mod tests {
     fn setup(cx: &mut TestAppContext) -> DockFixture {
         let log = Log::default();
         let mut dock_area = None;
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.set_global(Theme::default());
-                let area = cx.new(|cx| DockArea::new("test-dock", None, window, cx));
-                dock_area = Some(area.clone());
-                cx.new(|cx| Root::new(area, window, cx))
-            })
-            .unwrap()
+        // The test context's own `open_window` builds the window synchronously;
+        // `App::open_window` now returns a task.
+        let window = cx.open_window(gpui::size(gpui::px(800.), gpui::px(600.)), |window, cx| {
+            cx.set_global(Theme::default());
+            let area = cx.new(|cx| DockArea::new("test-dock", None, window, cx));
+            dock_area = Some(area.clone());
+            Root::new(area, window, cx)
         });
         DockFixture {
             dock_area: dock_area.unwrap(),
