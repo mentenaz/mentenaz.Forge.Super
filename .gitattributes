@@ -9,3 +9,6 @@ script/git-hooks/* text eol=lf
 
 # Run by .github/workflows/mac_watchdog.yml with bash on Linux
 script/mac-watchdog text eol=lf
+
+# Run by .github/workflows/promote_release.yml with python on Linux
+script/promote-release-notes text eol=lf

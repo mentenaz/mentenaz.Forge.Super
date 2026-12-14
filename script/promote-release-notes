@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Writes the release notes for a stable release promoted from an edge release.
+
+Used by .github/workflows/promote_release.yml. The edge release's notes (with the tag
+already swapped for the stable one) are read from --in, and two things in them are
+rewritten for a stable release:
+
+1. The "What changed" list. An edge release lists only its own tag's message, but the
+   stable release is what people read (and what the website emails), so it lists the
+   messages of every dev-vN tag since the previous stable release, newest first. With
+   no previous stable release, only the promoted tag is listed. The list stays one
+   flat bullet list directly under the heading, because the website's release email
+   reads exactly that and stops at anything else.
+
+2. The macOS paragraph. An edge release says the disk images are added "when ready";
+   on a stable release they are already there (or deliberately missing), so it says
+   which ones are attached.
+
+Tag messages are read from the local git tags (the workflow checks out with all tags),
+split into items the same way build_installers.yml does: "dev-vN: first, second".
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+
+
+def tag_items(tag):
+    """The items of an annotated tag's "dev-vN: a, b, c" message, or [] if it has none."""
+    out = subprocess.run(
+        ["git", "for-each-ref", "--format=%(objecttype)\t%(contents:subject)", f"refs/tags/{tag}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if not out:
+        return []
+    kind, _, subject = out.partition("\t")
+    # A lightweight tag's "subject" is its commit's: not a release summary.
+    if kind != "tag":
+        return []
+    prefix = f"{tag}: "
+    if not subject.startswith(prefix):
+        return []
+    return split_items(subject[len(prefix):].strip())
+
+
+def split_items(summary):
+    """Split "a, b (c, d), e" at the ", " between items, not at one inside brackets."""
+    items, depth, start = [], 0, 0
+    for i, ch in enumerate(summary):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0 and summary[i + 1 : i + 2] == " ":
+            items.append(summary[start:i])
+            start = i + 2
+    items.append(summary[start:])
+    return [item.strip() for item in items if item.strip()]
+
+
+def changes_since(tag, prev_build):
+    """Items of every dev-vN tag after prev_build up to and including tag, newest first."""
+    match = re.fullmatch(r"dev-v(\d+)", tag)
+    if not match:
+        raise SystemExit(f"not an edge tag: {tag}")
+    build = int(match.group(1))
+    # No previous stable release: only this tag, not the whole history.
+    first = build if prev_build is None else prev_build + 1
+    if first > build:
+        raise SystemExit(f"previous stable build {prev_build} is not older than {build}")
+    items = []
+    for k in range(build, first - 1, -1):
+        for item in tag_items(f"dev-v{k}"):
+            if item not in items:
+                items.append(item)
+    return items
+
+
+def replace_changes(notes, items):
+    """Put items under the "What changed" heading, replacing the list that is there."""
+    lines = notes.replace("\r\n", "\n").split("\n")
+    bullets = [f"- {item}" for item in items]
+    heading = next(
+        (i for i, line in enumerate(lines) if re.fullmatch(r"#{1,6}\s*what changed\s*", line.strip(), re.I)),
+        None,
+    )
+    if heading is None:
+        return "\n".join(["## What changed", "", *bullets, "", *lines])
+    end = heading + 1
+    while end < len(lines) and not lines[end].strip():
+        end += 1
+    # The list: bullet lines, and indented lines that carry an item on.
+    while end < len(lines) and (re.match(r"\s*[-*+]\s+", lines[end]) or (lines[end].startswith(" ") and lines[end].strip())):
+        end += 1
+    return "\n".join([*lines[: heading + 1], "", *bullets, *lines[end:]])
+
+
+MAC_PARAGRAPH = re.compile(
+    r"The Apple Silicon disk image is built in a separate run and.{0,400}?only if that run succeeds\.",
+    re.S,
+)
+
+
+def mac_sentence(has_arm, has_intel):
+    if has_arm and has_intel:
+        return "Both macOS disk images, Apple Silicon and Intel, are attached."
+    if has_arm:
+        return "The Apple Silicon disk image is attached; this release has no Intel disk image."
+    if has_intel:
+        return "The Intel disk image is attached; this release has no Apple Silicon disk image."
+    return "This release has no macOS disk image."
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tag", required=True, help="the edge tag being promoted, e.g. dev-v74")
+    parser.add_argument("--prev-build", default="", help="build number of the previous stable release, if any")
+    parser.add_argument("--has-arm", choices=["0", "1"], required=True, help="the Apple Silicon .dmg is attached")
+    parser.add_argument("--has-intel", choices=["0", "1"], required=True, help="the Intel .dmg is attached")
+    parser.add_argument("--in", dest="source", required=True, help="the edge release notes, tag already swapped")
+    parser.add_argument("--out", required=True, help="where to write the stable release notes")
+    args = parser.parse_args()
+
+    prev = int(args.prev_build) if args.prev_build.strip() else None
+    with open(args.source, encoding="utf-8") as f:
+        notes = f.read()
+
+    items = changes_since(args.tag, prev)
+    if items:
+        notes = replace_changes(notes, items)
+        oldest = args.tag if prev is None else f"dev-v{prev + 1}"
+        print(f"What changed: {len(items)} items from {args.tag}" + ("" if oldest == args.tag else f" back to {oldest}"))
+    else:
+        print(f"::warning::{args.tag} and the tags since the previous stable release have no 'dev-vN: ...' message; the 'What changed' list is left as the edge release has it.")
+
+    notes, replaced = MAC_PARAGRAPH.subn(mac_sentence(args.has_arm == "1", args.has_intel == "1"), notes, count=1)
+    if not replaced:
+        print("::warning::The macOS paragraph was not found in the notes; it is left as the edge release has it.")
+
+    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(notes if notes.endswith("\n") else notes + "\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -175,8 +175,26 @@ jobs:
           # Reuse the edge release notes, with the tag replaced so the copied
           # body names the stable version. The stable tag is created on the
           # same commit as the edge build.
-          gh release view "$TAG" --json body --jq .body > notes.md
-          sed -i "s/${TAG}/${STABLE}/g" notes.md
+          gh release view "$TAG" --json body --jq .body > edge-notes.md
+          sed -i "s/${TAG}/${STABLE}/g" edge-notes.md
+
+          # Two things in those notes are rewritten for a stable release (see
+          # script/promote-release-notes): "What changed" lists every dev-vN tag
+          # since the previous stable release instead of only this tag, because
+          # the stable release is what people read and what the website emails;
+          # and the macOS paragraph says which disk images are attached instead
+          # of "added when ready". The tags it reads were fetched by the checkout.
+          tags="$(gh release list -R "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName')"
+          prev="$(printf '%s\n' "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/.*\.//' | sort -n | tail -n 1 || true)"
+          has_arm=0; [ -f dist/Mentenaz-Forge-Super-aarch64.dmg ] && has_arm=1
+          has_intel=0; [ -f dist/Mentenaz-Forge-Super-x86_64.dmg ] && has_intel=1
+          python3 script/promote-release-notes \
+            --tag "$TAG" --prev-build "$prev" \
+            --has-arm "$has_arm" --has-intel "$has_intel" \
+            --in edge-notes.md --out notes.md
+          # Shown on the run's summary page as a record of what was published.
+          { echo "### Release notes for ${STABLE}"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+
           gh release create "$STABLE" \
             --target "$COMMIT" \
             --title "$TITLE" \
