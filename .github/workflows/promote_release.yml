@@ -26,6 +26,11 @@ on:
         description: "Edge release tag to promote, e.g. dev-v73"
         required: true
         type: string
+      allow_missing_dmg:
+        description: "Promote even if a Mac .dmg is missing (the stable release then has no disk image for that Mac)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -123,6 +128,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
+          ALLOW_MISSING_DMG: ${{ inputs.allow_missing_dmg }}
         run: |
           mkdir -p dist
           gh release download "$TAG" -D dist --clobber
@@ -136,11 +142,25 @@ jobs:
             echo "::error::Release $TAG has no Windows installer; refusing to make it stable."
             exit 1
           fi
-          # Not fatal: a Mac run can still be going, and a release may be
-          # promoted without one. The stable release only ever gets the files
-          # present now, so wait for the macOS runs if it should have a .dmg.
-          if ! printf '%s\n' "${files[@]}" | grep -q '\.dmg$'; then
-            echo "::warning::Release $TAG has no .dmg. If the macOS runs are still going, wait for them and promote then; the files are copied, not linked."
+          # Both Mac disk images are required by default. The stable release only
+          # ever gets the files present now (a .dmg that arrives later is attached
+          # to the edge release, not to the stable one), and a Mac build can be
+          # delayed for hours when GitHub has no free Apple runner. mac_watchdog.yml
+          # keeps retrying those builds, so wait for it. To promote without one on
+          # purpose, run this workflow with "allow_missing_dmg" ticked.
+          missing=()
+          for dmg in Mentenaz-Forge-Super-aarch64.dmg Mentenaz-Forge-Super-x86_64.dmg; do
+            if ! printf '%s\n' "${files[@]}" | grep -q "/${dmg}$"; then
+              missing+=("$dmg")
+            fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            if [ "$ALLOW_MISSING_DMG" = "true" ]; then
+              echo "::warning::Release $TAG has no ${missing[*]}; promoting anyway because allow_missing_dmg is set. The files are copied, not linked, so the stable release will not have them."
+            else
+              echo "::error::Release $TAG is missing ${missing[*]}. Wait for the macOS builds (mac_watchdog.yml retries them every 30 minutes) and promote again, or run this workflow with allow_missing_dmg ticked to promote without them."
+              exit 1
+            fi
           fi
 
       - name: Create the stable release
