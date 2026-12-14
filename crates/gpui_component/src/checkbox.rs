@@ -407,7 +407,7 @@ mod tests {
         (cx, clicks, parent_clicks)
     }
 
-    fn activate_key(cx: &mut VisualTestContext, key: &str) {
+    fn activate_key(cx: &mut VisualTestContext, key: &'static str) {
         let keystroke = Keystroke::parse(key).unwrap();
         cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),
