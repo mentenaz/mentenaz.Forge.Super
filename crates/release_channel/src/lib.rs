@@ -227,9 +227,7 @@ impl ReleaseChannel {
         }
     }
 
-    /// Returns the application ID that's used by Wayland as application ID
-    /// and WM_CLASS on X11.
-    /// This also has to match the bundle identifier for Zed on macOS.
+    /// Returns the platform-specific application ID for this release channel.
     pub fn app_id(&self) -> &'static str {
         match self {
             ReleaseChannel::Dev => app_names::APP_ID_DEV,

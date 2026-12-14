@@ -156,7 +156,7 @@ impl AndroidTouchTracker {
             // it. A stalled frame can delay the drain by tens of milliseconds,
             // and the recognizer must see the real spacing between samples or
             // its release-velocity estimate is meaningless.
-            time: Some(at),
+            timestamp: Some(at),
             position: point(px(x / scale), px(y / scale)),
             predicted_position: None,
             force: None,

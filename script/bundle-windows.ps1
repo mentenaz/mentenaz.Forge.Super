@@ -80,6 +80,70 @@ $env:ZED_RELEASE_CHANNEL = $channel
 $env:RELEASE_CHANNEL = $channel
 Pop-Location
 
+$appExeName = "ForgeSuper"
+switch ($channel) {
+    "stable" {
+        $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F01}"
+        $appIconName = "app-icon"
+        $appName = "Mentenaz Forge Super"
+        $appSetupName = "Mentenaz-Forge-Super-$Architecture"
+        # Must match app_names::IPC_STABLE + "-Instance-Mutex".
+        $appMutex = "Forge-Super-Editor-Stable-Instance-Mutex"
+        # Must match app_names::PRODUCT.dir; the Explorer extension reads
+        # Software\Classes\<dir>ContextMenu.
+        $regValueName = "ForgeSuper"
+        # Must match app_names::APP_ID_STABLE.
+        $appUserId = "dev.forge.super"
+        # Must match package_identity in editions.json and the names in crates/auto_update_helper/src/appx.rs.
+        $appxPackageName = "Mentenaz.Forge.Super"
+        $appShellNameShort = "Forge &Super"
+        # Must match the CLASS_ID in crates/explorer_command.
+        $explorerCommandClsid = "59604d59-ca43-4e15-bc8c-2d80015297bb"
+    }
+    "preview" {
+        $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F02}"
+        $appIconName = "app-icon-preview"
+        $appName = "Mentenaz Forge Super Preview"
+        $appSetupName = "Mentenaz-Forge-Super-Preview-$Architecture"
+        # Must match app_names::IPC_PREVIEW + "-Instance-Mutex".
+        $appMutex = "Forge-Super-Editor-Preview-Instance-Mutex"
+        # Must match app_names::PRODUCT.dir.
+        $regValueName = "ForgeSuperPreview"
+        $appUserId = "dev.forge.super-Preview"
+        $appxPackageName = "Mentenaz.Forge.Super.Preview"
+        $appShellNameShort = "Forge &Super Preview"
+        $explorerCommandClsid = "70c84040-1e69-458a-bbad-14f15e916d75"
+    }
+    "nightly" {
+        $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F03}"
+        $appIconName = "app-icon-nightly"
+        $appName = "Mentenaz Forge Super Nightly"
+        $appSetupName = "Mentenaz-Forge-Super-Nightly-$Architecture"
+        # Must match app_names::IPC_NIGHTLY + "-Instance-Mutex".
+        $appMutex = "Forge-Super-Editor-Nightly-Instance-Mutex"
+        # Must match app_names::PRODUCT.dir.
+        $regValueName = "ForgeSuperNightly"
+        $appUserId = "dev.forge.super-Nightly"
+        $appxPackageName = "Mentenaz.Forge.Super.Nightly"
+        $appShellNameShort = "Forge &Super Nightly"
+        $explorerCommandClsid = "177fc2e4-4cf7-4c9e-bdbd-5a40c8059aeb"
+    }
+    "dev" {
+        $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F04}"
+        $appIconName = "app-icon-dev"
+        $appName = "Mentenaz Forge Super Dev"
+        $appSetupName = "Mentenaz-Forge-Super-Dev-$Architecture"
+        # Must match app_names::IPC_DEV + "-Instance-Mutex".
+        $appMutex = "Forge-Super-Editor-Dev-Instance-Mutex"
+        # Must match app_names::PRODUCT.dir.
+        $regValueName = "ForgeSuperDev"
+        $appUserId = "dev.forge.super-Dev"
+        $appShellNameShort = "Forge &Super Dev"
+        $explorerCommandClsid = $null
+    }
+    default { throw "Can't bundle installer for $channel." }
+}
+
 # The built-in updater is always off in this fork (see update_explanation in
 # crates/auto_update). Set ZED_UPDATE_EXPLANATION before running this script
 # only to change the message "Check for Updates" shows.
@@ -123,8 +187,6 @@ function PrepareForBundle {
     }
     New-Item -Path "$innoDir" -ItemType Directory -Force
     Copy-Item -Path "$env:ZED_WORKSPACE\crates\zed\resources\windows\*" -Destination "$innoDir" -Recurse -Force
-    New-Item -Path "$innoDir\make_appx" -ItemType Directory -Force
-    New-Item -Path "$innoDir\appx" -ItemType Directory -Force
     New-Item -Path "$innoDir\bin" -ItemType Directory -Force
     New-Item -Path "$innoDir\tools" -ItemType Directory -Force
 
@@ -144,19 +206,6 @@ function BuildZedAndItsFriends {
     Copy-Item -Path ".\$CargoOutDir\forgedev.exe" -Destination "$innoDir\ForgeSuper.exe" -Force
     Copy-Item -Path ".\$CargoOutDir\cli.exe" -Destination "$innoDir\cli.exe" -Force
     Copy-Item -Path ".\$CargoOutDir\auto-update-helper.exe" -Destination "$innoDir\auto_update_helper.exe" -Force
-    # Build explorer_command_injector.dll
-    switch ($channel) {
-        "stable" {
-            cargo --config .cargo/bundle-config.toml build --release --features stable --no-default-features --package explorer_command_injector --target $target
-        }
-        "preview" {
-            cargo --config .cargo/bundle-config.toml build --release --features preview --no-default-features --package explorer_command_injector --target $target
-        }
-        default {
-            cargo --config .cargo/bundle-config.toml build --release --package explorer_command_injector --target $target
-        }
-    }
-    Copy-Item -Path ".\$CargoOutDir\explorer_command_injector.dll" -Destination "$innoDir\zed_explorer_command_injector.dll" -Force
 }
 
 function BuildRemoteServer {
@@ -185,9 +234,11 @@ function ZipZedAndItsFriendsDebug {
         ".\$CargoOutDir\forgedev.pdb",
         ".\$CargoOutDir\cli.pdb",
         ".\$CargoOutDir\auto_update_helper.pdb",
-        ".\$CargoOutDir\explorer_command_injector.pdb",
         ".\$CargoOutDir\remote_server.pdb"
     )
+    if ($explorerCommandClsid) {
+        $items += ".\$CargoOutDir\explorer_command.pdb"
+    }
 
     Compress-Archive -Path $items -DestinationPath ".\$CargoOutDir\zed-$env:RELEASE_VERSION-$env:ZED_RELEASE_CHANNEL.dbg.zip" -Force
 }
@@ -221,22 +272,25 @@ function UploadToSentry {
 }
 
 function MakeAppx {
-    switch ($channel) {
-        "stable" {
-            $manifestFile = "$env:ZED_WORKSPACE\crates\explorer_command_injector\AppxManifest.xml"
-        }
-        "preview" {
-            $manifestFile = "$env:ZED_WORKSPACE\crates\explorer_command_injector\AppxManifest-Preview.xml"
-        }
-        default {
-            $manifestFile = "$env:ZED_WORKSPACE\crates\explorer_command_injector\AppxManifest-Nightly.xml"
-        }
+    New-Item -Path "$innoDir\make_appx" -ItemType Directory -Force
+    New-Item -Path "$innoDir\appx" -ItemType Directory -Force
+    Copy-Item -Path "$env:ZED_WORKSPACE\crates\zed\resources\$appIconName.png" -Destination "$innoDir\appx\Logo.png"
+
+    $values = @{
+        PackageName = $appxPackageName
+        ApplicationId = $regValueName
+        DisplayName = $appName
+        ExplorerCommandClsid = $explorerCommandClsid
     }
-    Copy-Item -Path "$manifestFile" -Destination "$innoDir\make_appx\AppxManifest.xml"
-    # Add makeAppx.exe to Path
+    $manifest = Get-Content -Raw -LiteralPath "$innoDir\AppxManifest.xml.in"
+    foreach ($key in $values.Keys) {
+        $manifest = $manifest.Replace("@$key@", $values[$key])
+    }
+    Set-Content -LiteralPath "$innoDir\make_appx\AppxManifest.xml" -Value $manifest -Encoding utf8
+
+    # Sparse package files resolve against the external install directory, not the archive.
     $sdk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64"
-    $env:Path += ';' + $sdk
-    makeAppx.exe pack /d "$innoDir\make_appx" /p "$innoDir\zed_explorer_command_injector.appx" /nv
+    & "$sdk\makeappx.exe" pack /d "$innoDir\make_appx" /p "$innoDir\appx\Zed.appx" /nv
 }
 
 function SignZedAndItsFriends {
@@ -244,21 +298,21 @@ function SignZedAndItsFriends {
         return
     }
 
-    $files = "$innoDir\ForgeSuper.exe,$innoDir\cli.exe,$innoDir\auto_update_helper.exe,$innoDir\zed_explorer_command_injector.dll,$innoDir\zed_explorer_command_injector.appx"
+    $files = "$innoDir\ForgeSuper.exe,$innoDir\cli.exe,$innoDir\auto_update_helper.exe"
+    if ($explorerCommandClsid) {
+        $files += ",$innoDir\appx\explorer_command.dll,$innoDir\appx\Zed.appx"
+    }
     & "$innoDir\sign.ps1" $files
 }
 
 function DownloadConpty {
-    # TODO: Switch back to the stable channel once Microsoft finally decides to publish v1.26
-    $url = "https://github.com/microsoft/terminal/releases/download/v1.25.1912.0/Microsoft.Windows.Console.ConPTY.1.25.260710002-preview.nupkg"
-    $zipPath = ".\Microsoft.Windows.Console.ConPTY.1.25.260710002-preview.nupkg"
+    $url = "https://github.com/microsoft/terminal/releases/download/v1.25.3131.0/Microsoft.Windows.Console.ConPTY.1.25.261109001.nupkg"
+    $zipPath = ".\Microsoft.Windows.Console.ConPTY.1.25.261109001.nupkg"
     Invoke-WebRequest -Uri $url -OutFile $zipPath
     Expand-Archive -Path $zipPath -DestinationPath ".\conpty" -Force
 }
 
 function CollectFiles {
-    Move-Item -Path "$innoDir\zed_explorer_command_injector.appx" -Destination "$innoDir\appx\zed_explorer_command_injector.appx" -Force
-    Move-Item -Path "$innoDir\zed_explorer_command_injector.dll" -Destination "$innoDir\appx\zed_explorer_command_injector.dll" -Force
     Move-Item -Path "$innoDir\cli.exe" -Destination "$innoDir\bin\forge-super.exe" -Force
     Move-Item -Path "$innoDir\zed.sh" -Destination "$innoDir\bin\forge-super" -Force
     Move-Item -Path "$innoDir\auto_update_helper.exe" -Destination "$innoDir\tools\auto_update_helper.exe" -Force
@@ -278,74 +332,6 @@ function CollectFiles {
 
 function BuildInstaller {
     $issFilePath = "$innoDir\zed.iss"
-    switch ($channel) {
-        "stable" {
-            $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F01}"
-            $appIconName = "app-icon"
-            $appName = "Mentenaz Forge Super"
-            $appDisplayName = "Mentenaz Forge Super"
-            $appSetupName = "Mentenaz-Forge-Super-$Architecture"
-            # Must match app_names::IPC_STABLE + "-Instance-Mutex".
-            $appMutex = "Forge-Super-Editor-Stable-Instance-Mutex"
-            $appExeName = "ForgeSuper"
-            # Must match app_names::PRODUCT.dir; explorer_command_injector
-            # reads Software\Classes\<dir>ContextMenu.
-            $regValueName = "ForgeSuper"
-            $appUserId = "dev.forge.super"
-            $appShellNameShort = "Forge &Super"
-            $appAppxFullName = "Mentenaz.Forge.Super_1.0.0.0_neutral__654wrvrakbnw4"
-        }
-        "preview" {
-            $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F02}"
-            $appIconName = "app-icon-preview"
-            $appName = "Mentenaz Forge Super Preview"
-            $appDisplayName = "Mentenaz Forge Super Preview"
-            $appSetupName = "Mentenaz-Forge-Super-Preview-$Architecture"
-            # Must match app_names::IPC_PREVIEW + "-Instance-Mutex".
-            $appMutex = "Forge-Super-Editor-Preview-Instance-Mutex"
-            $appExeName = "ForgeSuper"
-            # Must match app_names::PRODUCT.dir.
-            $regValueName = "ForgeSuperPreview"
-            $appUserId = "dev.forge.super-Preview"
-            $appShellNameShort = "Forge &Super Preview"
-            $appAppxFullName = "Mentenaz.Forge.Super.Preview_1.0.0.0_neutral__654wrvrakbnw4"
-        }
-        "nightly" {
-            $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F03}"
-            $appIconName = "app-icon-nightly"
-            $appName = "Mentenaz Forge Super Nightly"
-            $appDisplayName = "Mentenaz Forge Super Nightly"
-            $appSetupName = "Mentenaz-Forge-Super-Nightly-$Architecture"
-            # Must match app_names::IPC_NIGHTLY + "-Instance-Mutex".
-            $appMutex = "Forge-Super-Editor-Nightly-Instance-Mutex"
-            $appExeName = "ForgeSuper"
-            # Must match app_names::PRODUCT.dir.
-            $regValueName = "ForgeSuperNightly"
-            $appUserId = "dev.forge.super-Nightly"
-            $appShellNameShort = "Forge &Super Nightly"
-            $appAppxFullName = "Mentenaz.Forge.Super.Nightly_1.0.0.0_neutral__654wrvrakbnw4"
-        }
-        "dev" {
-            $appId = "{{8A3F0E4C-6B21-4C7D-9E10-2D5A7B9C1F04}"
-            $appIconName = "app-icon-dev"
-            $appName = "Mentenaz Forge Super Dev"
-            $appDisplayName = "Mentenaz Forge Super Dev"
-            $appSetupName = "Mentenaz-Forge-Super-Dev-$Architecture"
-            # Must match app_names::IPC_DEV + "-Instance-Mutex".
-            $appMutex = "Forge-Super-Editor-Dev-Instance-Mutex"
-            $appExeName = "ForgeSuper"
-            # Must match app_names::PRODUCT.dir.
-            $regValueName = "ForgeSuperDev"
-            $appUserId = "dev.forge.super-Dev"
-            $appShellNameShort = "Forge &Super Dev"
-            # Dev packs the nightly manifest (see MakeAppx), so it uses the nightly package.
-            $appAppxFullName = "Mentenaz.Forge.Super.Nightly_1.0.0.0_neutral__654wrvrakbnw4"
-        }
-        default {
-            Write-Error "can't bundle installer for $channel."
-            exit 1
-        }
-    }
 
     # Windows runner 2022 default has iscc in PATH, https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md
     # Currently, we are using Windows 2022 runner.
@@ -358,7 +344,7 @@ function BuildInstaller {
         "OutputDir"      = "$env:ZED_WORKSPACE\target"
         "AppSetupName"   = $appSetupName
         "AppName"        = $appName
-        "AppDisplayName" = $appDisplayName
+        "AppDisplayName" = $appName
         "RegValueName"   = $regValueName
         "AppMutex"       = $appMutex
         "AppExeName"     = $appExeName
@@ -366,13 +352,15 @@ function BuildInstaller {
         "ShellNameShort" = $appShellNameShort
         "AppUserId"      = $appUserId
         "Version"        = "$env:INSTALLER_VERSION"
-        "SourceDir"      = "$env:ZED_WORKSPACE"
-        "AppxFullName"   = $appAppxFullName
         # Must match the edition's `scheme` in editions.json.
         "UrlScheme"      = "forgesuper"
+        "SourceDir"      = "$env:ZED_WORKSPACE"
     }
 
     $defs = @()
+    if ($explorerCommandClsid) {
+        $defs += "/dWithExplorerExtension"
+    }
     foreach ($key in $definitions.Keys) {
         $defs += "/d$key=`"$($definitions[$key])`""
     }
@@ -413,7 +401,11 @@ PrepareForBundle
 GenerateLicenses
 BuildZedAndItsFriends
 BuildRemoteServer
-MakeAppx
+if ($explorerCommandClsid) {
+    cargo --config .cargo/bundle-config.toml build --release --features $channel --no-default-features --package explorer_command --target $target
+    MakeAppx
+    Copy-Item -Path ".\$CargoOutDir\explorer_command.dll" -Destination "$innoDir\appx\explorer_command.dll" -Force
+}
 SignZedAndItsFriends
 ZipZedAndItsFriendsDebug
 DownloadConpty

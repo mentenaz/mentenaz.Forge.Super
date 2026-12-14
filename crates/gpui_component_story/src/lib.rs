@@ -233,6 +233,7 @@ fn create_new_window_internal<F, E>(
 
                 cx.new(|cx| Root::new(story_root, window, cx))
             })
+            .await
             .expect("failed to open window");
 
         window.update(cx, |_, window, _| {

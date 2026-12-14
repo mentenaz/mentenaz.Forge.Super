@@ -24,6 +24,8 @@ It is made by Francois Huyzers ([@mentenaz](https://github.com/mentenaz)). It is
 | **Status** | Experimental. Developed and tested mainly on Windows; Linux and macOS are newer. See [Status](#status) |
 | **Website and docs** | <https://forge.mentenaz-server.com> |
 
+![Zed screenshot](./assets/readme/screenshot.png)
+
 ---
 
 ## Download and install

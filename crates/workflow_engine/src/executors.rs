@@ -514,7 +514,7 @@ const BASH_NOT_FOUND: &str = "script: bash not found — install bash or add it 
 /// the fallback before giving up.
 fn resolve_bash() -> Result<String, String> {
     #[cfg(windows)]
-    if let Some(bash) = util::shell::get_windows_bash() {
+    if let Some((bash, _version)) = util::shell::get_windows_bash() {
         return Ok(bash);
     }
 
