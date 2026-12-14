@@ -191,9 +191,13 @@ echo "PACKAGE_NAME=$PACKAGE_NAME" >> $env:GITHUB_OUTPUT
 
     let (set_package_name, package_name) = set_package_name();
 
+    // Fork: this publishes upstream's `ZedIndustries.Zed` package, so it must not run
+    // in a fork. The fork's own winget package (Mentenaz.Forge.Super) is published
+    // from its own release workflow once its winget-pkgs submission is accepted.
     named::job(
         Job::default()
             .runs_on(runners::WINDOWS_DEFAULT)
+            .with_repository_owner_guard()
             .add_step(sync_winget_pkgs_fork())
             .add_step(set_package_name)
             .add_step(winget_releaser(&package_name)),
