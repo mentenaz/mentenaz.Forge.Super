@@ -1,6 +1,8 @@
 [Messages]
 FinishedLabel=Setup has finished installing [name] on your computer. The application may be launched by selecting the installed shortcuts.
 ConfirmUninstall=Are you sure you want to completely remove %1 and all of its components?
+SetupAppRunningError=Setup has detected that %1 is currently running.%n%nIf you have unsaved work, save it first. Then close all windows of %1 and click OK to continue, or Cancel to exit.
+UninstallAppRunningError=Uninstall has detected that %1 is currently running.%n%nIf you have unsaved work, save it first. Then close all windows of %1 and click OK to continue, or Cancel to exit.
 
 [CustomMessages]
 AdditionalIcons=Additional icons:
