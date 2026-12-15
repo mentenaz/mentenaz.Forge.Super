@@ -540,7 +540,21 @@ jobs:
                 --jq .message 2>/dev/null | head -n 1 || true)
               summary="${tag_message#*: }"
               if [ -n "$summary" ] && [ "$summary" != "$tag_message" ]; then
-                items=$(printf '%s\n' "$summary" | sed -e 's/, /\n/g' | sed -e 's/^/- /')
+                # One item per line, split at ", " but not inside brackets, so
+                # "(pinned at 48f208f1, with an Android arm)" stays one item.
+                # Splitting at every ", " broke 14 of the first 70 tag messages.
+                items=$(printf '%s\n' "$summary" | awk '
+                  {
+                    depth = 0; out = ""; n = length($0)
+                    for (i = 1; i <= n; i++) {
+                      c = substr($0, i, 1)
+                      if (c ~ /[(\[{]/) depth++
+                      else if (c ~ /[)\]}]/) { if (depth > 0) depth-- }
+                      if (c == "," && depth == 0 && substr($0, i + 1, 1) == " ") { print "- " out; out = ""; i++; continue }
+                      out = out c
+                    }
+                    print "- " out
+                  }')
                 WHATS_NEW=$(printf '## What changed\n\n%s\n' "$items")
               fi
             fi
