@@ -195,8 +195,30 @@ jobs:
           # Shown on the run's summary page as a record of what was published.
           { echo "### Release notes for ${STABLE}"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
 
+          # The stable tag goes on the edge build's own commit, so the tag names the source the
+          # files were built from. Naming that commit as the release's --target is refused
+          # (HTTP 403, "Resource not accessible by integration") for the workflow token
+          # whenever it is not the tip of main: observed on 2026-12-15, when a test release
+          # could be created at main's tip but at no older commit, though v1.33.0.73 had been
+          # created the same way the day before. A release for a tag that already exists
+          # takes no target, so create the tag first with a plain git push and then ask
+          # for the release with --verify-tag, which aborts if the tag is not there.
+          if ! gh api "repos/${GH_REPO}/git/ref/tags/${STABLE}" >/dev/null 2>&1; then
+            git push origin "${COMMIT}:refs/tags/${STABLE}" \
+              || echo "::warning::Could not create the tag ${STABLE}. Push it by hand at ${COMMIT} and run this workflow again."
+          fi
+          # The commit the tag points at (an annotated tag points at a tag object first).
+          tag_type="$(gh api "repos/${GH_REPO}/git/ref/tags/${STABLE}" --jq '.object.type' 2>/dev/null || true)"
+          tag_commit="$(gh api "repos/${GH_REPO}/git/ref/tags/${STABLE}" --jq '.object.sha' 2>/dev/null || true)"
+          if [ "$tag_type" = "tag" ]; then
+            tag_commit="$(gh api "repos/${GH_REPO}/git/tags/${tag_commit}" --jq '.object.sha' 2>/dev/null || true)"
+          fi
+          if [ "$tag_commit" != "$COMMIT" ]; then
+            echo "::error::The tag ${STABLE} is missing or points at ${tag_commit:-nothing}, not at ${COMMIT}, the commit ${TAG} was built from."
+            exit 1
+          fi
           gh release create "$STABLE" \
-            --target "$COMMIT" \
+            --verify-tag \
             --title "$TITLE" \
             --notes-file notes.md \
             --latest
