@@ -6,20 +6,24 @@
 # it again. The rules, the limits and the reasons it will not retry a real build failure
 # are in script/mac-watchdog.
 #
-# What starts it. The reliable trigger is workflow_run: it fires the moment build_macos,
-# build_macos_intel or build_installers finishes. A Mac run that never got a runner ends
-# after about 15 minutes, which starts the next attempt, so the attempts follow each other
-# without a clock; and when build_installers has just published the release, it starts any
-# Mac build still missing. The cron is only a slow backstop: GitHub starts this repository's
-# scheduled runs 13 to 16 hours late (release_download_counts, set for 03:17 UTC, has been
-# starting between 16:54 and 19:43 UTC), so it cannot be relied on to retry anything. Run
-# by hand to start the chain, for example when no Mac run is going and none is about to end.
+# How it keeps going. A run stays up and checks every 5 minutes for about 5.5 hours, then
+# starts the next one itself with a workflow dispatch (which GitHub allows from a workflow;
+# most other events started by a workflow are ignored), and so on until both .dmg files are
+# on the release, a person is needed, or the release is more than 3 days old. It does not
+# depend on a clock or on events, because neither could be relied on here:
+#   - GitHub starts this repository's scheduled runs 13 to 16 hours late
+#     (release_download_counts, set for 03:17 UTC, has been starting between 16:54 and
+#     19:43 UTC), so the cron below only ever restarts a watcher that has stopped;
+#   - the completion of a Mac run that the watchdog had started itself did not start the
+#     workflow_run trigger below. That trigger does fire for a Mac run started by a person
+#     or a tag push, which starts the watcher when there is none going.
 #
 # It never promotes a release: Promote release stays a manual step, and it now requires
 # both .dmg files unless told otherwise, so the order is: this fills in the Mac builds,
 # you test, then you promote.
 #
-# Run by hand with "dry_run" ticked (the default) to see what it would do.
+# Run by hand with "dry_run" ticked (the default) to see what it would do once; untick it
+# to start a watcher.
 name: mac_watchdog
 
 run-name: mac_watchdog${{ inputs.dry_run && ' (dry run)' || '' }}
@@ -33,7 +37,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Only report what would be started"
+        description: "Only report what would be started, once"
         required: false
         type: boolean
         default: true
@@ -43,7 +47,8 @@ permissions:
   # Starting a workflow run (gh workflow run) and reading the runs.
   actions: write
 
-# One check at a time, and a check never cancels another.
+# One watcher at a time. A second trigger waits for the first to finish, and a watcher
+# is never cancelled: its successor is started before it ends.
 concurrency:
   group: mac_watchdog
   cancel-in-progress: false
@@ -51,8 +56,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # A check may wait up to MIN_GAP_MINUTES (10) before starting a run, per Mac build.
-    timeout-minutes: 30
+    # The job limit is 6 hours. The script stops waiting after WATCH_MINUTES (330) and a
+    # last pass may then wait out MIN_GAP_MINUTES (10) per Mac build, so this is well inside.
+    timeout-minutes: 355
     steps:
       - name: Checkout the script
         uses: actions/checkout@v4
@@ -60,11 +66,22 @@ jobs:
           sparse-checkout: script/mac-watchdog
           sparse-checkout-cone-mode: false
 
-      - name: Check the newest release's Mac builds
+      - name: Watch the newest release's Mac builds
+        id: watch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           # A run started by a finished build or by the schedule has no inputs, so it is
-          # a real run; only a run by hand can ask for a dry run.
+          # a real run; only a run by hand can ask for a dry run, which is a single pass.
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          WATCH_MINUTES: ${{ inputs.dry_run && '0' || '330' }}
         run: bash script/mac-watchdog
+
+      # The script says continue=true when it stopped waiting only because its time was
+      # up and a Mac build is still on its way.
+      - name: Start the next watcher
+        if: ${{ steps.watch.outputs.continue == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run mac_watchdog.yml --ref main -f dry_run=false

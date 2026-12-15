@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
 # Retries the macOS .dmg builds of the newest release when GitHub had no free Apple
-# runner for them. Run by .github/workflows/mac_watchdog.yml every 30 minutes.
+# runner for them. Run by .github/workflows/mac_watchdog.yml.
 #
 # GitHub often cancels a macOS job after 15 minutes with "The job was not acquired by
 # Runner of type hosted" when it has no free Apple runner; the job never starts, so
 # the release is left without its .dmg. Over the last dozen releases only a quarter got
-# both disk images. For the newest dev-v* tag and each Mac build, this:
+# both disk images. For the newest dev-v* tag and each Mac build, one pass:
 #
 #   1. does nothing if the .dmg is already attached to the release;
 #   2. does nothing if a run of that workflow for the tag is queued or running;
@@ -15,6 +15,13 @@
 #   4. reports an error, and does not start anything, if the last run did run steps
 #      and failed (a build problem, which retrying would only repeat), if the .dmg is
 #      still missing after a run that succeeded, or after MAX_ATTEMPTS runs.
+#
+# With WATCH_MINUTES set it stays and repeats the pass every POLL_SECONDS for that long,
+# until nothing is missing any more or something needs a person, then reports whether it
+# is still waiting (continue=true in $GITHUB_OUTPUT) so the workflow can start the next
+# watcher. Waiting on the same job, not on events, is deliberate: GitHub's scheduled runs
+# start 13 to 16 hours late in this repository, and no completion event reached the
+# watchdog for a Mac run that the watchdog had started itself.
 #
 # It only looks at the newest tag, only while its release is younger than
 # MAX_AGE_HOURS, and not once a stable release exists for that build (a .dmg is
@@ -28,6 +35,8 @@
 # Environment:
 #   GH_REPO         owner/name of the repository (required); GH_TOKEN for gh
 #   DRY_RUN=1       print what would be started and start nothing
+#   WATCH_MINUTES   keep checking for this long (default 0: one pass and exit)
+#   POLL_SECONDS    pause between passes when watching (default 300)
 #   MAX_ATTEMPTS    runs allowed per workflow and tag (default 24; a run that gets no
 #                   runner ends after about 15 minutes and costs nothing)
 #   MIN_GAP_MINUTES least time between the end of one run and the start of the next
@@ -40,12 +49,16 @@ set -euo pipefail
 
 : "${GH_REPO:?GH_REPO must be set, for example mentenaz/mentenaz.Forge.Super}"
 DRY_RUN="${DRY_RUN:-0}"
+WATCH_MINUTES="${WATCH_MINUTES:-0}"
+POLL_SECONDS="${POLL_SECONDS:-300}"
 MAX_ATTEMPTS="${MAX_ATTEMPTS:-24}"
 MIN_GAP_MINUTES="${MIN_GAP_MINUTES:-10}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-72}"
 DISPATCH_REF="${DISPATCH_REF:-main}"
 
+# Set during a pass: errors that need a person, and Mac builds still on their way.
 problems=0
+waiting=0
 
 say() { printf '%s\n' "$*"; }
 
@@ -56,39 +69,8 @@ problem() {
   problems=$((problems + 1))
 }
 
-# The newest edge tag by build number. Tags are read from the repository, not from
-# releases: a release only exists once the Windows and Linux builds have published it.
-# (Output is captured into variables before it is searched: `grep -q` in a pipeline
-# can end the pipeline early and fail it under pipefail.)
-refs="$(gh api "repos/${GH_REPO}/git/matching-refs/tags/dev-v" --paginate --jq '.[].ref')"
-build="$(printf '%s\n' "$refs" | sed -n 's#^refs/tags/dev-v\([0-9][0-9]*\)$#\1#p' | sort -n | tail -n 1)"
-if [ -z "$build" ]; then
-  say "No dev-v* tags yet. Nothing to do."
-  exit 0
-fi
-# Digits only, so it is safe to put into the filters below.
-tag="dev-v${build}"
-say "Newest edge tag: ${tag}"
-
-release_tags="$(gh release list -R "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName')"
-if grep -Eq "^v[0-9]+\.[0-9]+\.[0-9]+\.${build}\$" <<<"$release_tags"; then
-  say "${tag} already has a stable release. A .dmg attached now would not reach it. Nothing to do."
-  exit 0
-fi
-
-if ! published="$(gh release view "$tag" -R "$GH_REPO" --json publishedAt --jq '.publishedAt' 2>/dev/null)"; then
-  say "${tag} has no published release yet (the Windows and Linux builds are still running, or failed). Nothing to do."
-  exit 0
-fi
-
-age_hours=$(( ( $(date -u +%s) - $(date -u -d "$published" +%s) ) / 3600 ))
-if [ "$age_hours" -gt "$MAX_AGE_HOURS" ]; then
-  say "The ${tag} release is ${age_hours} hours old (limit ${MAX_AGE_HOURS}). Nothing to do."
-  exit 0
-fi
-say "Release ${tag} was published ${age_hours} hours ago."
-
 # check_target <workflow file> <.dmg name> [extra "-f key=value" arguments for the run]
+# Uses $tag, which pass() sets.
 check_target() {
   local workflow="$1" asset="$2"
   shift 2
@@ -124,6 +106,7 @@ check_target() {
 
   if [ "$active" -gt 0 ]; then
     say "  a ${workflow} run for ${tag} is queued or running. Waiting for it."
+    waiting=1
     return 0
   fi
   if [ "$attempts" -ge "$MAX_ATTEMPTS" ]; then
@@ -172,12 +155,14 @@ check_target() {
         fetch_runs
         if [ "$active" -gt 0 ]; then
           say "  a ${workflow} run for ${tag} started meanwhile. Waiting for it."
+          waiting=1
           return 0
         fi
       fi
     fi
   fi
 
+  waiting=1
   if [ "$DRY_RUN" = "1" ]; then
     say "  DRY RUN: would start: gh workflow run ${workflow} --ref ${DISPATCH_REF} -f tag=${tag} ${extra[*]:-}"
     return 0
@@ -185,13 +170,82 @@ check_target() {
   gh workflow run "$workflow" -R "$GH_REPO" --ref "$DISPATCH_REF" -f "tag=${tag}" "${extra[@]}"
   say "  started ${workflow} for ${tag} (run $((attempts + 1)) of at most ${MAX_ATTEMPTS})."
   # Let the new run show up in the list before another check can look for it, so two
-  # checks that follow each other do not both start one.
+  # checks in a row do not both start one.
   sleep 10
 }
 
-check_target build_macos.yml Mentenaz-Forge-Super-aarch64.dmg -f architecture=aarch64
-check_target build_macos_intel.yml Mentenaz-Forge-Super-x86_64.dmg
+# One pass over the newest release. Returns 0 when there is nothing (more) to do, 2 when
+# a Mac build is still on its way, and 1 when something needs a person.
+pass() {
+  problems=0
+  waiting=0
 
-if [ "$problems" -gt 0 ]; then
-  exit 1
-fi
+  # The newest edge tag by build number. Tags are read from the repository, not from
+  # releases: a release only exists once the Windows and Linux builds have published it.
+  # (Output is captured into variables before it is searched: `grep -q` in a pipeline
+  # can end the pipeline early and fail it under pipefail.)
+  local refs build release_tags published age_hours
+  refs="$(gh api "repos/${GH_REPO}/git/matching-refs/tags/dev-v" --paginate --jq '.[].ref')"
+  build="$(printf '%s\n' "$refs" | sed -n 's#^refs/tags/dev-v\([0-9][0-9]*\)$#\1#p' | sort -n | tail -n 1)"
+  if [ -z "$build" ]; then
+    say "No dev-v* tags yet. Nothing to do."
+    return 0
+  fi
+  # Digits only, so it is safe to put into the filters below.
+  tag="dev-v${build}"
+  say "Newest edge tag: ${tag}"
+
+  release_tags="$(gh release list -R "$GH_REPO" --limit 100 --json tagName --jq '.[].tagName')"
+  if grep -Eq "^v[0-9]+\.[0-9]+\.[0-9]+\.${build}\$" <<<"$release_tags"; then
+    say "${tag} already has a stable release. A .dmg attached now would not reach it. Nothing to do."
+    return 0
+  fi
+
+  if ! published="$(gh release view "$tag" -R "$GH_REPO" --json publishedAt --jq '.publishedAt' 2>/dev/null)"; then
+    say "${tag} has no published release yet (the Windows and Linux builds are still running, or failed). Waiting for it."
+    waiting=1
+    return 2
+  fi
+
+  age_hours=$(( ( $(date -u +%s) - $(date -u -d "$published" +%s) ) / 3600 ))
+  if [ "$age_hours" -gt "$MAX_AGE_HOURS" ]; then
+    say "The ${tag} release is ${age_hours} hours old (limit ${MAX_AGE_HOURS}). Nothing to do."
+    return 0
+  fi
+  say "Release ${tag} was published ${age_hours} hours ago."
+
+  check_target build_macos.yml Mentenaz-Forge-Super-aarch64.dmg -f architecture=aarch64
+  check_target build_macos_intel.yml Mentenaz-Forge-Super-x86_64.dmg
+
+  if [ "$problems" -gt 0 ]; then
+    return 1
+  fi
+  if [ "$waiting" -eq 1 ]; then
+    return 2
+  fi
+  return 0
+}
+
+tag=""
+deadline=$(( $(date -u +%s) + WATCH_MINUTES * 60 ))
+while true; do
+  rc=0
+  pass || rc=$?
+
+  # Nothing left to do, a person is needed, or this was meant to be a single pass.
+  if [ "$rc" -eq 1 ]; then
+    exit 1
+  fi
+  if [ "$rc" -eq 0 ] || [ "$WATCH_MINUTES" -le 0 ]; then
+    exit 0
+  fi
+
+  # Still waiting for a Mac build.
+  if [ "$(date -u +%s)" -ge "$deadline" ]; then
+    say "Still waiting after ${WATCH_MINUTES} minutes; a new watcher takes over."
+    echo "continue=true" >> "${GITHUB_OUTPUT:-/dev/null}"
+    exit 0
+  fi
+  say "--- checking again in ${POLL_SECONDS}s ---"
+  sleep "$POLL_SECONDS"
+done
