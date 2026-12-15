@@ -28,7 +28,11 @@
 # Environment:
 #   GH_REPO         owner/name of the repository (required); GH_TOKEN for gh
 #   DRY_RUN=1       print what would be started and start nothing
-#   MAX_ATTEMPTS    runs allowed per workflow and tag (default 8)
+#   MAX_ATTEMPTS    runs allowed per workflow and tag (default 24; a run that gets no
+#                   runner ends after about 15 minutes and costs nothing)
+#   MIN_GAP_MINUTES least time between the end of one run and the start of the next
+#                   (default 10), so a failure that returns at once cannot use up every
+#                   attempt in minutes
 #   MAX_AGE_HOURS   ignore a release older than this (default 72)
 #   DISPATCH_REF    ref the workflows are started from (default main)
 
@@ -36,7 +40,8 @@ set -euo pipefail
 
 : "${GH_REPO:?GH_REPO must be set, for example mentenaz/mentenaz.Forge.Super}"
 DRY_RUN="${DRY_RUN:-0}"
-MAX_ATTEMPTS="${MAX_ATTEMPTS:-8}"
+MAX_ATTEMPTS="${MAX_ATTEMPTS:-24}"
+MIN_GAP_MINUTES="${MIN_GAP_MINUTES:-10}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-72}"
 DISPATCH_REF="${DISPATCH_REF:-main}"
 
@@ -100,16 +105,22 @@ check_target() {
 
   # Runs of this workflow that belong to the tag: started by the tag push (the run's
   # branch is the tag) or by hand or by this script (the run name carries the tag).
-  # One line comes back: <runs for the tag> <of them not finished> <newest run id> <its conclusion>
-  local filter summary attempts active last_id last_conclusion
+  # One line comes back: <runs for the tag> <of them not finished> <newest run id>
+  # <its conclusion> <when it was last updated>
+  local filter attempts active last_id last_conclusion last_updated
   filter='[ .[] | select(.headBranch == "TAG" or (.displayTitle | test("(^| )TAG( |$)"))) ]
     | sort_by(.createdAt) | reverse
-    | "\(length) \([ .[] | select(.status != "completed") ] | length) \(.[0].databaseId // 0) \(.[0].conclusion // "none")"'
+    | "\(length) \([ .[] | select(.status != "completed") ] | length) \(.[0].databaseId // 0) \(.[0].conclusion // "none") \(.[0].updatedAt // "none")"'
   filter="${filter//TAG/$tag}"
-  summary="$(gh run list -R "$GH_REPO" --workflow "$workflow" --limit 100 \
-    --json databaseId,status,conclusion,headBranch,displayTitle,createdAt --jq "$filter")"
-  read -r attempts active last_id last_conclusion <<<"$summary"
-  last_conclusion="${last_conclusion:-none}"
+  fetch_runs() {
+    local summary
+    summary="$(gh run list -R "$GH_REPO" --workflow "$workflow" --limit 100 \
+      --json databaseId,status,conclusion,headBranch,displayTitle,createdAt,updatedAt --jq "$filter")"
+    read -r attempts active last_id last_conclusion last_updated <<<"$summary"
+    last_conclusion="${last_conclusion:-none}"
+    last_updated="${last_updated:-none}"
+  }
+  fetch_runs
 
   if [ "$active" -gt 0 ]; then
     say "  a ${workflow} run for ${tag} is queued or running. Waiting for it."
@@ -146,12 +157,36 @@ check_target() {
     say "  no ${workflow} run for ${tag} exists yet."
   fi
 
+  # Keep attempts MIN_GAP_MINUTES apart. A run that never got a runner takes about 15
+  # minutes to end, so this normally waits for nothing; it matters when a run ends at once.
+  if [ "$attempts" -gt 0 ] && [ "$last_updated" != "none" ]; then
+    local since pause
+    since=$(( $(date -u +%s) - $(date -u -d "$last_updated" +%s) ))
+    pause=$(( MIN_GAP_MINUTES * 60 - since ))
+    if [ "$pause" -gt 0 ]; then
+      if [ "$DRY_RUN" = "1" ]; then
+        say "  DRY RUN: would wait ${pause}s first (the last run ended ${since}s ago; attempts are kept ${MIN_GAP_MINUTES} minutes apart)."
+      else
+        say "  the last run ended ${since}s ago; waiting ${pause}s so attempts are ${MIN_GAP_MINUTES} minutes apart."
+        sleep "$pause"
+        fetch_runs
+        if [ "$active" -gt 0 ]; then
+          say "  a ${workflow} run for ${tag} started meanwhile. Waiting for it."
+          return 0
+        fi
+      fi
+    fi
+  fi
+
   if [ "$DRY_RUN" = "1" ]; then
     say "  DRY RUN: would start: gh workflow run ${workflow} --ref ${DISPATCH_REF} -f tag=${tag} ${extra[*]:-}"
     return 0
   fi
   gh workflow run "$workflow" -R "$GH_REPO" --ref "$DISPATCH_REF" -f "tag=${tag}" "${extra[@]}"
   say "  started ${workflow} for ${tag} (run $((attempts + 1)) of at most ${MAX_ATTEMPTS})."
+  # Let the new run show up in the list before another check can look for it, so two
+  # checks that follow each other do not both start one.
+  sleep 10
 }
 
 check_target build_macos.yml Mentenaz-Forge-Super-aarch64.dmg -f architecture=aarch64
