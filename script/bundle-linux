@@ -208,11 +208,15 @@ llvm-objcopy --strip-debug --discard-all "${target_dir}/${remote_server_triple}/
 # Never bundle the GLib family or its private dependencies: host libraries that
 # get dlopen'd are built against the system GLib, and resolving them against an
 # older bundled copy fails with missing symbols.
+# Never bundle libxkbcommon either: it parses the keymap the running display
+# server sends, so an older copy than the system's can't read a newer keymap
+# (the Ubuntu 22.04 build crashed at launch on Ubuntu 24.04 under Wayland).
 find_libs() {
     ldd ${target_dir}/${target_triple}/release/forgedev |\
         cut -d' ' -f3 |\
         grep -v '\<\(libc.so\|libgcc_s.so\|libm.so\|libpthread.so\|libdl.so\|libasound.so\|libstdc++.so\)' |\
-        grep -v '\<\(libglib-2.0.so\|libgobject-2.0.so\|libgio-2.0.so\|libgmodule-2.0.so\|libpcre.so\|libpcre2-8.so\|libmount.so\|libblkid.so\|libselinux.so\|libffi.so\|libresolv.so\|libz.so\)'
+        grep -v '\<\(libglib-2.0.so\|libgobject-2.0.so\|libgio-2.0.so\|libgmodule-2.0.so\|libpcre.so\|libpcre2-8.so\|libmount.so\|libblkid.so\|libselinux.so\|libffi.so\|libresolv.so\|libz.so\)' |\
+        grep -v '\<\(libxkbcommon.so\|libxkbcommon-x11.so\)'
 }
 
 mkdir -p "${zed_dir}/lib"
