@@ -24,6 +24,29 @@ pub(super) struct ReviewThread {
     pub(super) comments: Vec<ReviewComment>,
 }
 
+impl ReviewThread {
+    /// The comment a reply is addressed to: the thread's first.
+    pub(super) fn first_comment_id(&self) -> Option<u64> {
+        let comment = self.comments.first()?;
+        Some(comment.in_reply_to_id.unwrap_or(comment.id))
+    }
+}
+
+/// `body` as a Markdown quote, as GitHub's "Quote reply" writes it.
+pub(super) fn quote(body: &str) -> String {
+    body.trim()
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn anchor(comment: &ReviewComment) -> Anchor {
     if comment.subject_type.as_deref() == Some("file") {
         return Anchor::File;
@@ -119,6 +142,22 @@ mod tests {
     fn a_comment_on_a_file_has_no_line() {
         let threads = group_threads(vec![comment(1, json!({ "subject_type": "file" }))]);
         assert_eq!(threads[0].anchor, Anchor::File);
+    }
+
+    #[test]
+    fn a_quote_marks_every_line() {
+        assert_eq!(quote("One\r\n\r\nTwo\n"), "> One\n>\n> Two");
+        assert_eq!(quote("> Already quoted"), "> > Already quoted");
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_first_comment_of_its_thread() {
+        let threads = group_threads(vec![
+            comment(5, json!({ "line": 1, "in_reply_to_id": 4 })),
+            comment(7, json!({ "line": 2 })),
+        ]);
+        assert_eq!(threads[0].first_comment_id(), Some(4));
+        assert_eq!(threads[1].first_comment_id(), Some(7));
     }
 
     #[test]

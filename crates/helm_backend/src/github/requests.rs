@@ -442,6 +442,26 @@ pub fn review_comments(owner: &str, name: &str, number: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/pulls/{number}/comments")))
 }
 
+/// Replies to a thread on a pull request's diff. `comment_id` is the thread's
+/// first comment: GitHub does not take a reply to a reply.
+pub fn reply_to_review_comment(
+    owner: &str,
+    name: &str,
+    number: u64,
+    comment_id: u64,
+    body: &str,
+) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(
+            owner,
+            name,
+            &format!("/pulls/{number}/comments/{comment_id}/replies"),
+        ),
+        json!({ "body": body }),
+    )
+}
+
 /// Closes, reopens or edits a pull request: `changes` holds any of `title`,
 /// `body`, `state` (`open` or `closed`) and `base`.
 pub fn update_pull(owner: &str, name: &str, number: u64, changes: Value) -> ApiRequest {
@@ -856,6 +876,10 @@ mod tests {
         let comment = create_issue_comment("o", "r", 7, "Looks good");
         assert_eq!(line(&comment), "POST /repos/o/r/issues/7/comments");
         assert_eq!(comment.body, Some(json!({ "body": "Looks good" })));
+
+        let reply = reply_to_review_comment("o", "r", 7, 42, "Fixed");
+        assert_eq!(line(&reply), "POST /repos/o/r/pulls/7/comments/42/replies");
+        assert_eq!(reply.body, Some(json!({ "body": "Fixed" })));
     }
 
     #[test]

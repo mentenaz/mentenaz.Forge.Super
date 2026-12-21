@@ -1,6 +1,8 @@
 //! The pull request review tab: the files a pull request changes, shown as one
 //! scrolling diff beside a file list, with the review comments under their
-//! lines. It only reads from GitHub.
+//! lines. The one thing it writes to GitHub is a reply to a comment.
+
+mod replies;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,6 +17,7 @@ use gpui_component::{
 };
 use language::{Language, LanguageRegistry, Rope};
 
+use self::replies::{ReplyDraft, render_thread};
 use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
@@ -75,6 +78,8 @@ pub(super) struct PullReviewItem {
     /// Why the comments could not be read, or that some were left out. The
     /// diff is shown either way.
     comment_notice: Option<SharedString>,
+    /// Replies being written, by the thread's first comment.
+    drafts: HashMap<u64, ReplyDraft>,
     load_state: LoadState,
     error: SharedString,
     filter: Entity<InputState>,
@@ -111,6 +116,7 @@ impl PullReviewItem {
             grammars: Arc::default(),
             threads: Arc::default(),
             comment_notice: None,
+            drafts: HashMap::new(),
             load_state: LoadState::Idle,
             error: SharedString::default(),
             filter,
@@ -287,6 +293,8 @@ impl PullReviewItem {
 
     fn render_diff(&self, cx: &mut Context<Self>) -> Diff {
         let threads = self.threads.clone();
+        let drafts = self.drafts.clone();
+        let this = cx.weak_entity();
         let annotations = self.annotations(cx);
         Diff::new(&self.diff)
             .annotations(annotations)
@@ -297,7 +305,13 @@ impl PullReviewItem {
                     _ => None,
                 };
                 match thread {
-                    Some(thread) => render_thread(thread, annotation.position().is_some(), cx),
+                    Some(thread) => render_thread(
+                        thread,
+                        annotation.position().is_some(),
+                        thread.first_comment_id().and_then(|id| drafts.get(&id)),
+                        &this,
+                        cx,
+                    ),
                     None => div().into_any_element(),
                 }
             })
@@ -560,84 +574,6 @@ impl PullReviewItem {
                 .into_any_element(),
         }
     }
-}
-
-/// A thread's comments, oldest first. `on_its_line` says whether it is shown
-/// under the line it is about, or has to say where that was.
-fn render_thread(thread: &ReviewThread, on_its_line: bool, cx: &mut App) -> gpui::AnyElement {
-    let theme = cx.theme();
-    let place = match thread.anchor {
-        Anchor::File => Some("On the whole file".to_string()),
-        Anchor::Outdated { line } => Some(match line {
-            Some(line) => format!("Outdated: was on line {line}"),
-            None => "Outdated".to_string(),
-        }),
-        Anchor::Line { line, .. } if !on_its_line => Some(format!("On line {line}")),
-        Anchor::Line { .. } => None,
-    };
-    let comments = thread.comments.iter().enumerate().map(|(index, comment)| {
-        let author = comment
-            .user
-            .as_ref()
-            .map_or_else(|| "unknown".to_string(), |user| user.login.clone());
-        // `2026-01-31T10:00:00Z`: the date is enough.
-        let date = comment.created_at.get(..10).unwrap_or_default().to_string();
-        let url = comment.html_url.clone();
-        v_flex()
-            .gap_1()
-            .p_2()
-            .when(index > 0, |comment| {
-                comment.border_t_1().border_color(theme.border)
-            })
-            .child(
-                h_flex()
-                    .gap_2()
-                    .text_xs()
-                    .child(div().font_semibold().child(author))
-                    .child(div().text_color(theme.muted_foreground).child(date))
-                    .child(div().flex_1())
-                    .child(
-                        Button::new(("review-comment-browser", comment.id))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::ExternalLink)
-                            .tooltip("Open in Browser")
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                    ),
-            )
-            .child(div().text_sm().child(TextView::markdown(
-                ("review-comment", comment.id),
-                comment.body.clone().unwrap_or_default(),
-            )))
-    });
-
-    div()
-        .w_full()
-        .p_2()
-        // The diff is set in a code font; comments are prose.
-        .font_family(theme.font_family.clone())
-        .child(
-            v_flex()
-                .w_full()
-                .max_w(px(720.))
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .text_color(theme.popover_foreground)
-                .when_some(place, |card, place| {
-                    card.child(
-                        div()
-                            .px_2()
-                            .pt_1()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(place),
-                    )
-                })
-                .children(comments),
-        )
-        .into_any_element()
 }
 
 impl Render for PullReviewItem {

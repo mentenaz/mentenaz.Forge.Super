@@ -1244,6 +1244,23 @@ pub async fn gh_list_review_comments(
 
 const MAX_REVIEW_COMMENT_PAGES: u32 = 10;
 
+/// Replies to a thread on a pull request's diff. See
+/// [`requests::reply_to_review_comment`].
+pub async fn gh_reply_to_review_comment(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    comment_id: u64,
+    body: &str,
+    state: &GhState,
+) -> Result<ReviewComment, GhError> {
+    fetch(
+        state,
+        requests::reply_to_review_comment(owner, repo, number, comment_id, body),
+    )
+    .await
+}
+
 /// Closes, reopens or edits a pull request. See [`requests::update_pull`]
 /// for what `changes` may hold.
 pub async fn gh_update_pull(

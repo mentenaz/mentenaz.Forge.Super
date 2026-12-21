@@ -87,6 +87,21 @@ impl HelmPanel {
         cx.notify();
     }
 
+    /// Adds `body` as a quote below whatever is in the comment box, and
+    /// puts the cursor there.
+    fn quote_in_comment_box(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_input.update(cx, |input, cx| {
+            let written = input.value().trim_end().to_string();
+            let gap = if written.is_empty() { "" } else { "\n\n" };
+            let text = format!("{written}{gap}{}\n\n", review_threads::quote(body));
+            input.set_value(text, window, cx);
+            let end = input.value().len();
+            input.set_selected_range(end..end, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     /// The box under the thread for writing a comment.
     pub(super) fn render_comment_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.comment_input.read(cx).value().trim().is_empty();
@@ -451,17 +466,31 @@ impl HelmPanel {
                     .as_ref()
                     .map(|u| u.login.clone())
                     .unwrap_or_default();
+                let quoted = comment.body.clone().unwrap_or_default();
                 v_flex()
                     .gap_1()
                     .pb_3()
                     .border_b_1()
                     .border_color(border)
                     .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(foreground)
-                            .child(author),
+                        h_flex()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(foreground)
+                                    .child(author),
+                            )
+                            .child(
+                                Button::new(("helm-comment-quote", comment.id))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Quote reply")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.quote_in_comment_box(&quoted, window, cx)
+                                    })),
+                            ),
                     )
                     .child(
                         div()
