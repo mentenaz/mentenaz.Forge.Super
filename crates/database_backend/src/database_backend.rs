@@ -1,6 +1,6 @@
 //! Database panel backend.
 //!
-//! See `crates/gpui_component/DATABASE_PANEL_SPEC.md` for the full
+//! See `docs/DATABASE_PANEL_SPEC.md` for the full
 //! architecture and phased delivery plan. This crate must never depend on
 //! `gpui_component` — UI concerns live in `database_panel`.
 //!

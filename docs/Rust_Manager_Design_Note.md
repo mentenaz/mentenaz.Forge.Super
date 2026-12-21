@@ -165,7 +165,7 @@ Keeping the logic in `cargo_backend` is what makes it testable without a window;
 
 Fork conventions that apply to all three:
 
-- The UI is composed from `gpui_component` widgets (`setting::{Settings, SettingPage, SettingGroup, SettingItem}`, `h_resizable`), not hand-rolled `div` lists. See `CLAUDE.md` and `crates/gpui_component/PORTING.md`.
+- The UI is composed from `gpui_component` widgets (`setting::{Settings, SettingPage, SettingGroup, SettingItem}`, `h_resizable`), not hand-rolled `div` lists. See `CLAUDE.md` and `docs/PORTING.md`.
 - Each crate gets a README, a `LICENSE-APACHE` link, and unit tests.
 - Add the three crates to `script/test-fork-crates.ps1`.
 

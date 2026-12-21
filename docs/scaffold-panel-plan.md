@@ -36,7 +36,7 @@ the screen, the HTTP fetch and the process runner.
 
 1. **Built from `gpui_component` widgets**, not hand-rolled `div` lists: a resizable split, `Stepper`, `Select`, `Input`,
    `Switch`, `Alert`, `Tree`, `Progress`, `Spinner`, tinted `Tag`. A panel that only looks like these is a failed port.
-   Conventions: `crates/gpui_component/PORTING.md` (crate layout, theme bridging, the checklist for the next port).
+   Conventions: `docs/PORTING.md` (crate layout, theme bridging, the checklist for the next port).
 2. **No blocking work on the main thread.** `plan()`, `apply()`, the index fetch, archive downloads and the store scans all go
    in `cx.background_spawn`, hopping back with `this.update` only to store the result. While the first result is pending,
    show a loading row (`Spinner` plus a label), never an empty state.
@@ -46,7 +46,7 @@ the screen, the HTTP fetch and the process runner.
    gate check.
 4. **Every root fills the dock** (`.size_full()`), including loading and error placeholders.
 5. **Tinted status tags**, not filled variants (`Tag::custom(color.opacity(0.2), color, color.opacity(0.3))`), and icons from
-   `crates/gpui_component_assets/assets/icons/` (add an SVG, `IconName` is generated from the file name).
+   the `gpui-kit` fork's `crates/assets` (see the Icons section of `CLAUDE.md`).
 6. Names and strings: "Mentenaz Forge Super" in anything shown to the user; no hard-coded product names (`editions.json`).
 
 ## Architecture

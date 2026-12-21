@@ -1,5 +1,10 @@
 # Porting `gpui-component` panels into this tree
 
+> The UI library is no longer vendored: it comes from the `mentenaz/gpui-kit`
+> fork (branch `forge`), pinned in `Cargo.toml`. The panel porting conventions
+> below still apply; what this says about the `crates/gpui_component*` and
+> `crates/gpui_base` folders is history.
+
 This document records how `gpui-component` (the vendored UI-kit crates under
 `crates/gpui_base`, `crates/gpui_component`, `crates/gpui_component_assets`,
 `crates/gpui_component_macros`) and the Cockpit panel were ported into this

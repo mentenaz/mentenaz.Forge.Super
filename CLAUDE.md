@@ -11,11 +11,15 @@ Panels ported from the Forge repo (`E:\Forge_GPUI`) into this tree
 `Input`/`InputState`, etc. A port that renders flat, hand-rolled `div` lists
 instead of these widgets is a **failed port**, even if it compiles and works.
 
+The library comes from our fork, `mentenaz/gpui-kit` (branch `forge`), pinned by
+revision in `Cargo.toml`; it is no longer vendored here. Change widgets in that
+repository, then update the revision.
+
 The first version of `npm_manager_panel` shipped exactly that way (a
 hand-rolled three-tab list, no `setting::`, no resizable split, no registry
 search). The approved remedy lives in
-`crates/gpui_component/NPM_MANAGER_PANEL_UI_RESTORE_PLAN.md` — read it before
-touching the npm manager, and follow `crates/gpui_component/PORTING.md` for the
+`docs/NPM_MANAGER_PANEL_UI_RESTORE_PLAN.md` — read it before
+touching the npm manager, and follow `docs/PORTING.md` for the
 general porting conventions (crate layout, `AppState`-stripping, theme
 bridging). Before declaring any such port done, confirm the UI is actually
 composed from `gpui_component` widgets, not just `div`s that resemble them.
@@ -78,10 +82,13 @@ and error states — needs `.size_full()` (or `.w_full().h_full()`).
 # Icons
 
 `gpui_component::IconName` is generated from the file names in
-`crates/gpui_component_assets/assets/icons/` (`home.svg` → `IconName::Home`,
-`Forge_Cockpit2.svg` → `IconName::ForgeCockpit2`). To add an icon, add the SVG
-there. Icons are drawn as a mask in the current text colour, so the SVG's own
-fill colour does not matter.
+`crates/assets/assets/icons/` of the `gpui-kit` fork (`home.svg` →
+`IconName::Home`, `Forge_Cockpit2.svg` → `IconName::ForgeCockpit2`). **Only the
+icons listed in that crate's `default-icons.txt` are built into the app; any
+other `IconName` compiles and draws nothing.** To add one, list it there (and add
+the SVG if it is new), or use the editor's own icons with
+`Icon::empty().path("icons/name.svg")` from `assets/icons/`. Icons are drawn as a
+mask in the current text colour, so the SVG's own fill colour does not matter.
 
 Filled `Tag` variants (`Tag::warning()` and friends) are unreadable in themes
 where the fill and its foreground are close. For status badges use the tinted
@@ -98,8 +105,8 @@ form, `Tag::custom(color.opacity(0.2), color, color.opacity(0.3))`, or
 - A cargo command left running holds the target-directory lock and blocks any
   other build, so do not leave one in the background while someone else builds.
 - A crate's package name can differ from its directory
-  (`crates/gpui_component_fps` is package `gpui-fps`); check its `Cargo.toml`
-  before `cargo -p`.
+  (`crates/gpui_component_story` is package `gpui-component-story`); check its
+  `Cargo.toml` before `cargo -p`.
 - The data and log folder is `%LOCALAPPDATA%\<dir>`, where `<dir>` is the
   edition's `dir` from `editions.json` plus the channel. On the `stable`
   channel the installed app and a plain `target/debug/forgedev.exe` both log

@@ -1,6 +1,6 @@
 //! Database panel UI.
 //!
-//! See `crates/gpui_component/DATABASE_PANEL_SPEC.md` for the full
+//! See `docs/DATABASE_PANEL_SPEC.md` for the full
 //! architecture and phased delivery plan. On top of the multi-driver
 //! connect/disconnect + database discovery/create/register flow, the
 //! connection body is a `gpui_component` three-pane explorer — a searchable
