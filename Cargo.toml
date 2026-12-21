@@ -109,14 +109,6 @@ members = [
     "crates/go_to_line",
     "crates/google_ai",
     "crates/gpui_android",
-    "crates/gpui_android_app",
-    "crates/gpui_base",
-    "crates/gpui_component",
-    "crates/gpui_component_assets",
-    "crates/gpui_component_fps",
-    "crates/gpui_component_macros",
-    "crates/gpui_component_mobile",
-    "crates/gpui_component_story",
     "crates/gpui_flow",
     "crates/gpui_tokio",
     "crates/grammars",
@@ -422,12 +414,10 @@ go_to_line = { path = "crates/go_to_line" }
 google_ai = { path = "crates/google_ai" }
 gpui_android = { path = "crates/gpui_android" }
 gpui_flow = { path = "crates/gpui_flow" }
-gpui-base = { path = "crates/gpui_base" }
-gpui-component = { path = "crates/gpui_component" }
-gpui-component-assets = { path = "crates/gpui_component_assets" }
-gpui-component-macros = { path = "crates/gpui_component_macros" }
-gpui-component-mobile = { path = "crates/gpui_component_mobile" }
-gpui-fps = { path = "crates/gpui_component_fps" }
+gpui-base = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
+gpui-component = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
+gpui-component-assets = { package = "gpui-kit-assets", git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
+gpui-component-macros = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
 gpui_tokio = { path = "crates/gpui_tokio" }
 grammars = { path = "crates/grammars" }
 hang_telemetry = { path = "crates/hang_telemetry" }
@@ -1030,6 +1020,18 @@ features = [
 ]
 
 [patch.crates-io]
+gpui = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui-macros = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_platform_apple = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_platform_web = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_sum_tree = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_refineable = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_http_client = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_scheduler = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_renderer_wgpu = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
 # Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
 # the git tree-sitter above; two instances of the crate would make grammar
 # constants type-incompatible with `tree_sitter::Language`.

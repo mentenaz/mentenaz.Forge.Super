@@ -20,9 +20,9 @@ param(
     # Parallel build jobs passed to cargo.
     [int]$Jobs = 8,
 
-    # Also test the crates vendored from longbridge/gpui-component and
-    # pacifio/gpui-flow. Off by default: they are large, and not all of
-    # their examples build against this tree's forked `lsp_types`.
+    # Also test the crate vendored from pacifio/gpui-flow. Off by default, as
+    # it is not the fork's own code. The UI library is no longer vendored: it
+    # lives in mentenaz/gpui-kit and is tested there.
     [switch]$IncludeVendored,
 
     # Limit the run to these packages (cargo package names).
@@ -70,20 +70,12 @@ $forkCrates = @(
 # Vendored from upstream projects. Package names use hyphens where the
 # directories under crates/ use underscores.
 $vendoredCrates = @(
-    'gpui-base',
-    'gpui-component',
-    'gpui-component-assets',
-    'gpui-component-macros',
-    'gpui-fps',
     'gpui_flow'
 )
 
 $crates = $forkCrates
 if ($IncludeVendored) {
     $crates += $vendoredCrates
-} else {
-    # Small, and the fork adds icons to it, so it is always worth checking.
-    $crates += 'gpui-component-assets'
 }
 
 if ($Only) {
