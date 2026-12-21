@@ -1208,6 +1208,19 @@ pub async fn gh_get_pull(
     fetch(state, requests::pull(&owner, &repo, number)).await
 }
 
+/// The changes a pull request makes, as the text of a Git diff.
+pub async fn gh_get_pull_diff(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<String, GhError> {
+    let response = send(state, requests::pull_diff(owner, repo, number)).await?;
+    // Not JSON: only the status is interpreted.
+    interpret_empty(&response)?;
+    Ok(response.body)
+}
+
 /// Closes, reopens or edits a pull request. See [`requests::update_pull`]
 /// for what `changes` may hold.
 pub async fn gh_update_pull(

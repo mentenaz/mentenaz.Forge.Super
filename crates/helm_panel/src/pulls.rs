@@ -372,6 +372,29 @@ impl HelmPanel {
         )
     }
 
+    /// Opens the changes of the pull request on screen in a workspace tab.
+    fn review_pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(repo), Some(pr)) = (self.selected_repo.clone(), self.selected_pr.clone()) else {
+            return;
+        };
+        let target = PullReviewTarget {
+            owner: repo.owner.login,
+            repo_name: repo.name,
+            number: pr.number,
+            title: pr.title,
+            head: pr.head.r#ref,
+            base: pr.base.r#ref,
+            url: pr.html_url,
+        };
+        let gh_state = self.gh_state.clone();
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        workspace.update(cx, |workspace, cx| {
+            open_pull_review_tab(target, gh_state, workspace, window, cx);
+        });
+    }
+
     /// The line under the buttons that says whether the pull request can be
     /// merged, and why not.
     fn render_merge_status(&self, pr: &Pull, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -582,6 +605,17 @@ impl HelmPanel {
                             .font_family("Cascadia Mono")
                             .text_color(muted_foreground)
                             .child(format!("{head_label} → {base_label}")),
+                    )
+                    .child(
+                        h_flex().child(
+                            Button::new("helm-pr-review")
+                                .primary()
+                                .xsmall()
+                                .label("Review changes")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.review_pull(window, cx)
+                                })),
+                        ),
                     )
                     .when(!merged, |col| {
                         col.child(

@@ -431,6 +431,12 @@ pub fn pull(owner: &str, name: &str, number: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/pulls/{number}")))
 }
 
+/// The changes a pull request makes, as one Git diff. GitHub refuses a very
+/// large one.
+pub fn pull_diff(owner: &str, name: &str, number: u64) -> ApiRequest {
+    pull(owner, name, number).with_accept(ApiResponseFormat::Diff)
+}
+
 /// Closes, reopens or edits a pull request: `changes` holds any of `title`,
 /// `body`, `state` (`open` or `closed`) and `base`.
 pub fn update_pull(owner: &str, name: &str, number: u64, changes: Value) -> ApiRequest {
@@ -820,6 +826,14 @@ mod tests {
         let remove = remove_collaborator("o", "r", "octocat");
         assert_eq!(line(&remove), "DELETE /repos/o/r/collaborators/octocat");
         assert_eq!(remove.body, None);
+    }
+
+    #[test]
+    fn a_pull_requests_diff_is_the_pull_request_asked_for_as_a_diff() {
+        let request = pull_diff("me", "repo", 7);
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/repos/me/repo/pulls/7");
+        assert_eq!(request.accept, ApiResponseFormat::Diff);
     }
 
     #[test]
