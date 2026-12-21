@@ -87,6 +87,9 @@ actions!(
         StashTracked,
         /// Stashes staged changes in the repository, leaving unstaged changes in place.
         StashStaged,
+        /// Opens the detailed commit view: changed files, their diffs and the
+        /// commit options in one tab.
+        DetailedCommit,
         /// Pops the most recent stash.
         StashPop,
         /// Apply the most recent stash.

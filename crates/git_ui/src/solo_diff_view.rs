@@ -140,6 +140,63 @@ impl SoloDiffView {
         })
     }
 
+    /// Builds the uncommitted diff of one file without adding it to a pane, for
+    /// a view that embeds it. Read-only, as the embedder does not handle saving;
+    /// `renderer` decides what can be done with each hunk.
+    pub(crate) fn embedded(
+        repo_path: RepoPath,
+        repository: Entity<Repository>,
+        workspace: WeakEntity<Workspace>,
+        renderer: Arc<dyn DiffHunkRenderer>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Entity<Self>>> {
+        let Some(workspace) = workspace.upgrade() else {
+            return Task::ready(Err(anyhow::anyhow!("workspace was dropped")));
+        };
+        let Some(project_path) = repository
+            .read(cx)
+            .repo_path_to_project_path(&repo_path, cx)
+        else {
+            return Task::ready(Err(anyhow::anyhow!(
+                "{} is outside the open folders",
+                repo_path.as_ref().display(PathStyle::local())
+            )));
+        };
+
+        let project = workspace.read(cx).project().clone();
+        window.spawn(cx, async move |cx| {
+            let buffer = project
+                .update(cx, |project, cx| project.open_buffer(project_path, cx))
+                .await?;
+            let loaded_diff_buffer =
+                Self::buffer_diff_for_diff_base(&project, buffer, &DiffBase::Head, cx).await?;
+
+            workspace.update_in(cx, |_, window, cx| {
+                let workspace = cx.entity();
+                cx.new(|cx| {
+                    let view = Self::new(
+                        project,
+                        repository,
+                        repo_path,
+                        DiffBase::Head,
+                        loaded_diff_buffer,
+                        workspace,
+                        window,
+                        cx,
+                    );
+                    view.editor.update(cx, |editor, cx| {
+                        editor.set_diff_hunk_renderer(Some(renderer), cx);
+                        editor
+                            .rhs_editor()
+                            .update(cx, |editor, _| editor.set_read_only(true));
+                    });
+                    view
+                })
+            })
+        })
+    }
+
     async fn buffer_diff_for_diff_base(
         project: &Entity<Project>,
         worktree_buffer: Entity<Buffer>,

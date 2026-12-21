@@ -39,6 +39,12 @@ pub trait DiffHunkRenderer {
     fn render_hunk_as_staged(&self, status: &DiffHunkStatus, _cx: &App) -> bool {
         !status.has_secondary_hunk()
     }
+
+    /// Whether a hunk's controls are shown all the time, rather than only while
+    /// the pointer or cursor is on the hunk.
+    fn controls_always_visible(&self, _status: &DiffHunkStatus, _cx: &App) -> bool {
+        false
+    }
 }
 
 pub struct DefaultDiffHunkRenderer;

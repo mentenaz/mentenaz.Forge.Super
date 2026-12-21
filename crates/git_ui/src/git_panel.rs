@@ -1516,6 +1516,16 @@ impl From<&Arc<InitialGraphCommitData>> for CommitHistoryEntry {
 
 const MAX_PANEL_EDITOR_LINES: usize = 6;
 
+/// What the detailed commit view asks of a commit beyond the panel's quick one.
+#[derive(Default)]
+pub(crate) struct CommitExtras {
+    pub author: Option<(SharedString, SharedString)>,
+    /// Commit only what is staged, instead of staging every tracked change
+    /// when nothing is.
+    pub staged_only: bool,
+    pub push_after: bool,
+}
+
 pub(crate) fn commit_message_editor(
     commit_message_buffer: Entity<Buffer>,
     placeholder: Option<SharedString>,
@@ -3885,7 +3895,7 @@ impl GitPanel {
         .detach();
     }
 
-    fn stage_status_for_entry(entry: &GitStatusEntry, repo: &Repository) -> StageStatus {
+    pub(crate) fn stage_status_for_entry(entry: &GitStatusEntry, repo: &Repository) -> StageStatus {
         // Checking for current staged/unstaged file status is a chained operation:
         // 1. first, we check for any pending operation recorded in repository
         // 2. if there are no pending ops either running or finished, we then ask the repository
@@ -4491,6 +4501,21 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.commit_changes_with(options, CommitExtras::default(), window, cx);
+    }
+
+    pub(crate) fn commit_changes_with(
+        &mut self,
+        options: CommitOptions,
+        extras: CommitExtras,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let CommitExtras {
+            author,
+            staged_only,
+            push_after,
+        } = extras;
         let Some(active_repository) = self.active_repository.clone() else {
             return;
         };
@@ -4526,10 +4551,10 @@ impl GitPanel {
             self.fill_co_authors(&mut message, cx);
         }
 
-        let task = if self.has_staged_changes() {
+        let task = if self.has_staged_changes() || staged_only {
             // Repository serializes all git operations, so we can just send a commit immediately
             let commit_task = active_repository.update(cx, |repo, cx| {
-                repo.commit(message.into(), None, options, askpass, cx)
+                repo.commit(message.into(), author, options, askpass, cx)
             });
             cx.background_spawn(async move { commit_task.await? })
         } else {
@@ -4550,7 +4575,7 @@ impl GitPanel {
             cx.spawn(async move |_, cx| {
                 stage_task.await?;
                 let commit_task = active_repository.update(cx, |repo, cx| {
-                    repo.commit(message.into(), None, options, askpass, cx)
+                    repo.commit(message.into(), author, options, askpass, cx)
                 });
                 commit_task.await?
             })
@@ -4570,6 +4595,9 @@ impl GitPanel {
                                 .update(cx, |editor, cx| editor.clear(window, cx));
                             this.original_commit_message = None;
                             this.serialize(cx);
+                        }
+                        if push_after {
+                            this.push(false, false, window, cx);
                         }
                     }
                     Err(e) => this.show_error_toast("commit", e, cx),
@@ -7306,6 +7334,8 @@ impl GitPanel {
                                         Label::new("git commit --no-verify").into_any_element()
                                     }),
                             )
+                            .separator()
+                            .action("Detailed Commit…", Box::new(git::DetailedCommit))
                     }))
                 }
             })

@@ -4917,9 +4917,10 @@ impl EditorElement {
                     continue;
                 }
 
-                if active_rows
-                    .iter()
-                    .any(|row| row.is_some_and(|row| display_row_range.contains(&row)))
+                if diff_hunk_renderer.controls_always_visible(status, cx)
+                    || active_rows
+                        .iter()
+                        .any(|row| row.is_some_and(|row| display_row_range.contains(&row)))
                 {
                     let Some(hunk_controls) = diff_hunk_renderer.render_hunk_controls(
                         display_row_range.start.0,

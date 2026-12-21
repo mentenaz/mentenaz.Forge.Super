@@ -176,6 +176,16 @@ impl DiffHunkRenderer for SplitLhsDiffHunkRenderer {
         let renderer = splittable.read(cx).rhs_editor.read(cx).diff_hunk_renderer();
         renderer.render_hunk_as_staged(status, cx)
     }
+
+    fn controls_always_visible(&self, status: &DiffHunkStatus, cx: &App) -> bool {
+        // Other hunks have their permanent controls on the right side. A pure
+        // deletion has no rows there.
+        status.is_deleted()
+            && self.splittable.upgrade().is_some_and(|splittable| {
+                let renderer = splittable.read(cx).rhs_editor.read(cx).diff_hunk_renderer();
+                renderer.controls_always_visible(status, cx)
+            })
+    }
 }
 
 fn patches_for_range<F>(

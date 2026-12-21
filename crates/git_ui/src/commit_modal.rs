@@ -337,6 +337,8 @@ impl CommitModal {
                                         Label::new("git commit --no-verify").into_any_element()
                                     }),
                             )
+                            .separator()
+                            .action("Detailed Commit…", Box::new(git::DetailedCommit))
                     }))
                 }
             })
