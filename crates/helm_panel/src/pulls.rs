@@ -699,12 +699,12 @@ impl HelmPanel {
             .child(div().p_3().child(self.render_checks(cx)))
             .child(Separator::horizontal())
             .child(
-                div().p_3().text_sm().child(markdown(
+                div().p_3().text_sm().child(markdown(with_emojis(
                     pr.body
-                        .clone()
+                        .as_deref()
                         .filter(|b| !b.trim().is_empty())
-                        .unwrap_or_else(|| "_No description provided._".to_string()),
-                )),
+                        .unwrap_or("_No description provided._"),
+                ))),
             )
             .child(Separator::horizontal())
             .child(self.render_comment_thread(cx))

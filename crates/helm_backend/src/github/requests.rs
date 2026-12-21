@@ -462,6 +462,11 @@ pub fn reply_to_review_comment(
     )
 }
 
+/// Every emoji shortcode GitHub knows, each with the address of its picture.
+pub fn emojis() -> ApiRequest {
+    get("/emojis".to_string())
+}
+
 /// Closes, reopens or edits a pull request: `changes` holds any of `title`,
 /// `body`, `state` (`open` or `closed`) and `base`.
 pub fn update_pull(owner: &str, name: &str, number: u64, changes: Value) -> ApiRequest {

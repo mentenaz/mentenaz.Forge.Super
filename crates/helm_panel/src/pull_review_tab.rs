@@ -136,6 +136,7 @@ impl PullReviewItem {
         let languages = self.languages.clone();
 
         self.load_state = LoadState::Loading;
+        load_github_emojis(&self.gh_state, cx);
         cx.notify();
 
         // Replacing the task drops an earlier load that is still running.

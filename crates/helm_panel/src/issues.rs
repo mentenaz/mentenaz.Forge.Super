@@ -2,6 +2,8 @@
 //! screen. The state filter and the comment thread are shared with the pull
 //! request screens in `pulls.rs`.
 
+use gpui_component::text::TextView;
+
 use super::*;
 
 /// How often the open issue or pull request is checked for news.
@@ -90,6 +92,7 @@ impl HelmPanel {
     /// Adds `body` as a quote below whatever is in the comment box, and
     /// puts the cursor there.
     fn quote_in_comment_box(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_preview = false;
         self.comment_input.update(cx, |input, cx| {
             let written = input.value().trim_end().to_string();
             let gap = if written.is_empty() { "" } else { "\n\n" };
@@ -104,11 +107,40 @@ impl HelmPanel {
 
     /// The box under the thread for writing a comment.
     pub(super) fn render_comment_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.comment_input.read(cx).value().trim().is_empty();
+        let written = self.comment_input.read(cx).value().to_string();
+        let empty = written.trim().is_empty();
+        let preview = self.comment_preview;
+        let body = if preview {
+            let shown = if empty {
+                "Nothing to preview.".to_string()
+            } else {
+                with_emojis(&written)
+            };
+            div()
+                .min_h_16()
+                .text_sm()
+                .child(TextView::markdown("helm-comment-preview", shown))
+                .into_any_element()
+        } else {
+            self.comment_suggestions.clone().into_any_element()
+        };
         v_flex()
             .gap_2()
             .p_3()
-            .child(Textarea::new(&self.comment_input))
+            .child(
+                h_flex().child(
+                    ButtonGroup::new("helm-comment-view")
+                        .outline()
+                        .xsmall()
+                        .child(Button::new("write").label("Write").selected(!preview))
+                        .child(Button::new("preview").label("Preview").selected(preview))
+                        .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                            this.comment_preview = selected.contains(&1);
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(body)
             .child(
                 h_flex().justify_end().child(
                     Button::new("helm-comment-send")
@@ -151,6 +183,7 @@ impl HelmPanel {
         };
         let gh_state = self.gh_state.clone();
         let started = gh_state.clone();
+        load_github_emojis(&gh_state, cx);
         cx.spawn(async move |this, cx| {
             let result = on_tokio(async move {
                 gh_list_issue_comments(repo.owner.login, repo.name, number, &gh_state).await
@@ -417,13 +450,13 @@ impl HelmPanel {
             )
             .child(Separator::horizontal())
             .child(
-                div().p_3().text_sm().child(markdown(
+                div().p_3().text_sm().child(markdown(with_emojis(
                     issue
                         .body
-                        .clone()
+                        .as_deref()
                         .filter(|b| !b.trim().is_empty())
-                        .unwrap_or_else(|| "_No description provided._".to_string()),
-                )),
+                        .unwrap_or("_No description provided._"),
+                ))),
             )
             .child(Separator::horizontal())
             .child(self.render_comment_thread(cx))
@@ -495,7 +528,9 @@ impl HelmPanel {
                     .child(
                         div()
                             .text_sm()
-                            .child(markdown(comment.body.clone().unwrap_or_default())),
+                            .child(markdown(with_emojis(
+                                comment.body.as_deref().unwrap_or_default(),
+                            ))),
                     )
             }))
             .into_any_element()

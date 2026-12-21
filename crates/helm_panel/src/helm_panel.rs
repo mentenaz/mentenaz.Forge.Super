@@ -30,6 +30,8 @@ mod profile;
 mod pull_review_tab;
 mod pulls;
 mod review_threads;
+mod shortcodes;
+mod suggestions;
 mod releases_packages;
 mod repo_access;
 mod repo_picker;
@@ -101,6 +103,8 @@ use helm_ui::*;
 pub use repo_access::RepoAccess;
 use pull_review_tab::*;
 use pulls::*;
+use shortcodes::{load_github_emojis, with_emojis};
+use suggestions::Suggestions;
 use repository_modal::*;
 use settings::{DockSide, Settings as _};
 use state::*;
@@ -406,6 +410,10 @@ pub struct HelmPanel {
     detail_comments_state: LoadState,
     /// The new-comment box under the thread, shared by both detail screens.
     comment_input: Entity<TextareaState>,
+    /// The comment box as drawn: `comment_input` with its suggestions.
+    comment_suggestions: Entity<Suggestions>,
+    /// Whether the comment box shows its text formatted instead.
+    comment_preview: bool,
     /// A comment is on its way, so the button does not send it twice.
     comment_sending: bool,
     /// The box is emptied by the next render, which has the window.
@@ -509,6 +517,11 @@ impl HelmPanel {
             )
             .detach();
 
+            let comment_input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 8)
+                    .placeholder("Leave a comment")
+            });
             let mut this = Self {
                 focus_handle: cx.focus_handle(),
                 gh_state: Arc::new(GhState::new(cx.http_client())),
@@ -597,11 +610,9 @@ impl HelmPanel {
                 selected_pr: None,
                 detail_comments: Vec::new(),
                 detail_comments_state: LoadState::Idle,
-                comment_input: cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .auto_grow(2, 8)
-                        .placeholder("Leave a comment")
-                }),
+                comment_suggestions: cx.new(|cx| Suggestions::new(comment_input.clone(), cx)),
+                comment_input,
+                comment_preview: false,
                 comment_sending: false,
                 clear_comment_input: false,
                 detail_poll: None,
@@ -811,6 +822,7 @@ impl Panel for HelmPanel {
 impl Render for HelmPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.clear_comment_input) {
+            self.comment_preview = false;
             self.comment_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }

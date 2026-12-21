@@ -9027,6 +9027,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "db",
+ "emojis",
  "forge_trust",
  "forge_trust_gate",
  "fs",

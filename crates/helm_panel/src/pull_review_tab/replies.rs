@@ -10,6 +10,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct ReplyDraft {
     input: Entity<TextareaState>,
+    suggestions: Entity<Suggestions>,
     preview: bool,
     sending: bool,
     error: Option<SharedString>,
@@ -27,16 +28,20 @@ impl PullReviewItem {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = self.drafts.entry(thread).or_insert_with(|| ReplyDraft {
-            input: cx.new(|cx| {
+        let draft = self.drafts.entry(thread).or_insert_with(|| {
+            let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(3, 12)
                     .placeholder("Reply… Markdown works here.")
-            }),
-            preview: false,
-            sending: false,
-            error: None,
-            refused: false,
+            });
+            ReplyDraft {
+                suggestions: cx.new(|cx| Suggestions::new(input.clone(), cx)),
+                input,
+                preview: false,
+                sending: false,
+                error: None,
+                refused: false,
+            }
         });
         if draft.sending {
             return;
@@ -67,6 +72,9 @@ impl PullReviewItem {
         draft.sending = true;
         draft.error = None;
         draft.refused = false;
+        draft
+            .suggestions
+            .update(cx, |suggestions, cx| suggestions.set_disabled(true, cx));
         cx.notify();
 
         let owner = self.target.owner.clone();
@@ -87,6 +95,9 @@ impl PullReviewItem {
                     Err(error) => {
                         if let Some(draft) = this.drafts.get_mut(&thread) {
                             draft.sending = false;
+                            draft
+                                .suggestions
+                                .update(cx, |suggestions, cx| suggestions.set_disabled(false, cx));
                             draft.refused = error.is_permission();
                             draft.error = Some(format!("Not sent: {error}").into());
                         }
@@ -191,11 +202,10 @@ pub(super) fn render_thread(
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .child(TextView::markdown(("review-comment", comment.id), body)),
-            )
+            .child(div().text_sm().child(TextView::markdown(
+                ("review-comment", comment.id),
+                with_emojis(&body),
+            )))
     });
     let comments: Vec<_> = comments.collect();
     let reply = first.map(|first| {
@@ -281,13 +291,11 @@ fn render_reply(
             .text_sm()
             .child(TextView::markdown(
                 ("review-reply-preview", thread),
-                written,
+                with_emojis(&written),
             ))
             .into_any_element()
     } else {
-        Textarea::new(&draft.input)
-            .disabled(draft.sending)
-            .into_any_element()
+        draft.suggestions.clone().into_any_element()
     };
 
     let theme = cx.theme();

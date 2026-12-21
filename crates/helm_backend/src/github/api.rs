@@ -1244,6 +1244,13 @@ pub async fn gh_list_review_comments(
 
 const MAX_REVIEW_COMMENT_PAGES: u32 = 10;
 
+/// GitHub's emoji shortcodes and their pictures. See [`requests::emojis`].
+pub async fn gh_list_emojis(
+    state: &GhState,
+) -> Result<std::collections::HashMap<String, String>, GhError> {
+    fetch(state, requests::emojis()).await
+}
+
 /// Replies to a thread on a pull request's diff. See
 /// [`requests::reply_to_review_comment`].
 pub async fn gh_reply_to_review_comment(
