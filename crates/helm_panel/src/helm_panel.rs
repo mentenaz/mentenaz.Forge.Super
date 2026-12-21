@@ -29,6 +29,7 @@ mod permissions;
 mod profile;
 mod pull_review_tab;
 mod pulls;
+mod review_threads;
 mod releases_packages;
 mod repo_access;
 mod repo_picker;
@@ -79,13 +80,13 @@ use helm_backend::github::{
     Branch, CheckRun, CloneCanceller, CloneEvent, CloneFailure, Collaborator, Comment,
     CommitSummary, Deployment, DeviceFlow, ErrorLink, GhCliAccount, GhCliSignInCanceller, GhCliSignInFailure,
     GhError, GhState, GitHubUser, GitHubUserDetail, HELM_OAUTH_CLIENT_ID, HELM_OAUTH_SCOPES, Issue,
-    OrgDetail, OrgInvitation, OrgMember, Package, PackageVersion, Page, PollOutcome, Pull, Release,
+    OrgDetail, OrgInvitation, OrgMember, Package, PackageVersion, Page, PollOutcome, Pull, Release, ReviewComment,
     Repo, RepoInvitation, RepoTraffic, Tag, WorkflowJob, WorkflowRun, clone_canceller, clone_repo,
     fetch_page, fetch_page_under, gh_accept_org_invitation, gh_accept_repo_invitation,
     gh_add_collaborator, gh_cli_accounts, gh_cli_sign_in, gh_cli_sign_in_canceller, gh_cli_token,
     gh_create_issue_comment, gh_create_pull, gh_create_release, gh_create_repo,
     gh_decline_org_invitation, gh_decline_repo_invitation, gh_delete_branch, gh_get_current_user,
-    gh_get_pull, gh_get_pull_diff, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
+    gh_get_pull, gh_get_pull_diff, gh_list_review_comments, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
     gh_get_org_role, gh_get_repo_invitations, gh_get_repos, gh_get_traffic_clones,
     gh_get_traffic_paths, gh_get_traffic_referrers, gh_get_traffic_views, gh_get_user,
     gh_get_workflow_run, gh_get_workflow_run_jobs, gh_list_dependabot_alerts,

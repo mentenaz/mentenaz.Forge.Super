@@ -437,6 +437,11 @@ pub fn pull_diff(owner: &str, name: &str, number: u64) -> ApiRequest {
     pull(owner, name, number).with_accept(ApiResponseFormat::Diff)
 }
 
+/// The comments on a pull request's diff, oldest first.
+pub fn review_comments(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/pulls/{number}/comments")))
+}
+
 /// Closes, reopens or edits a pull request: `changes` holds any of `title`,
 /// `body`, `state` (`open` or `closed`) and `base`.
 pub fn update_pull(owner: &str, name: &str, number: u64, changes: Value) -> ApiRequest {

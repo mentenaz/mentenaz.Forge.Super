@@ -762,6 +762,40 @@ pub struct Comment {
     pub html_url: String,
 }
 
+/// One comment on a line of a pull request's diff —
+/// `/repos/{owner}/{repo}/pulls/{number}/comments`. Comments on the
+/// conversation as a whole are [`Comment`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub id: u64,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub user: Option<GhListUser>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub html_url: String,
+    /// The file commented on.
+    pub path: String,
+    /// The line in the diff as it is now. `None` once later commits moved the
+    /// commented code away, and for a comment on a whole file.
+    #[serde(default)]
+    pub line: Option<u64>,
+    /// The line at the time of the comment.
+    #[serde(default)]
+    pub original_line: Option<u64>,
+    /// `LEFT` for the old version of the file, `RIGHT` for the new one.
+    #[serde(default)]
+    pub side: Option<String>,
+    /// The comment this one replies to. Every reply names its thread's first.
+    #[serde(default)]
+    pub in_reply_to_id: Option<u64>,
+    /// `line` or `file`.
+    #[serde(default)]
+    pub subject_type: Option<String>,
+}
+
 /// One downloadable file attached to a release.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReleaseAsset {

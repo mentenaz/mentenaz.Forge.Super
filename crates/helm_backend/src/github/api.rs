@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1220,6 +1220,29 @@ pub async fn gh_get_pull_diff(
     interpret_empty(&response)?;
     Ok(response.body)
 }
+
+/// Every comment on a pull request's diff, up to [`MAX_REVIEW_COMMENT_PAGES`]
+/// hundred of them, and whether there were more.
+pub async fn gh_list_review_comments(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<(Vec<ReviewComment>, bool), GhError> {
+    let request = requests::review_comments(owner, repo, number);
+    let mut comments = Vec::new();
+    for page in 1..=MAX_REVIEW_COMMENT_PAGES {
+        let answer: Page<ReviewComment> = fetch_page(state, request.clone(), page, 100).await?;
+        let more = answer.has_next();
+        comments.extend(answer.items);
+        if !more {
+            return Ok((comments, false));
+        }
+    }
+    Ok((comments, true))
+}
+
+const MAX_REVIEW_COMMENT_PAGES: u32 = 10;
 
 /// Closes, reopens or edits a pull request. See [`requests::update_pull`]
 /// for what `changes` may hold.

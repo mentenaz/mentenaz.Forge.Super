@@ -1,15 +1,21 @@
 //! The pull request review tab: the files a pull request changes, shown as one
-//! scrolling diff beside a file list. It only reads from GitHub.
+//! scrolling diff beside a file list, with the review comments under their
+//! lines. It only reads from GitHub.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use gpui_component::{
-    diff::{Diff, DiffFile, DiffMode, DiffParseOptions, DiffState},
+    diff::{
+        Diff, DiffAnnotation, DiffFile, DiffLinePosition, DiffMode, DiffParseOptions, DiffSide,
+        DiffState,
+    },
     resizable::{h_resizable, resizable_panel},
+    text::TextView,
 };
 use language::{Language, LanguageRegistry, Rope};
 
+use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
 /// What the tab needs to know about the pull request it shows.
@@ -30,6 +36,7 @@ struct ChangedFile {
     path: SharedString,
     additions: usize,
     deletions: usize,
+    comments: usize,
 }
 
 /// Activates the tab already open for this pull request, or opens one.
@@ -64,6 +71,10 @@ pub(super) struct PullReviewItem {
     files: Vec<ChangedFile>,
     /// The grammar of each changed file that has one, by path.
     grammars: Arc<HashMap<SharedString, Arc<Language>>>,
+    threads: Arc<Vec<ReviewThread>>,
+    /// Why the comments could not be read, or that some were left out. The
+    /// diff is shown either way.
+    comment_notice: Option<SharedString>,
     load_state: LoadState,
     error: SharedString,
     filter: Entity<InputState>,
@@ -98,6 +109,8 @@ impl PullReviewItem {
             diff,
             files: Vec::new(),
             grammars: Arc::default(),
+            threads: Arc::default(),
+            comment_notice: None,
             load_state: LoadState::Idle,
             error: SharedString::default(),
             filter,
@@ -121,9 +134,13 @@ impl PullReviewItem {
 
         // Replacing the task drops an earlier load that is still running.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let patch =
-                on_tokio(async move { gh_get_pull_diff(&owner, &name, number, &gh_state).await })
-                    .await;
+            let (patch, comments) = on_tokio(async move {
+                tokio::join!(
+                    gh_get_pull_diff(&owner, &name, number, &gh_state),
+                    gh_list_review_comments(&owner, &name, number, &gh_state),
+                )
+            })
+            .await;
             let parsed = match patch {
                 Err(error) => Err(error.to_string()),
                 Ok(patch) => {
@@ -151,7 +168,10 @@ impl PullReviewItem {
             };
             this.update(cx, |this, cx| {
                 match parsed {
-                    Ok((files, grammars)) => this.show(files, grammars, cx),
+                    Ok((files, grammars)) => {
+                        this.set_comments(comments);
+                        this.show(files, grammars, cx);
+                    }
                     Err(error) => {
                         this.load_state = LoadState::Error;
                         this.error = error.into();
@@ -161,6 +181,19 @@ impl PullReviewItem {
             })
             .log_err();
         }));
+    }
+
+    fn set_comments(&mut self, comments: Result<(Vec<ReviewComment>, bool), GhError>) {
+        match comments {
+            Ok((comments, truncated)) => {
+                self.comment_notice = truncated.then(|| "Not every comment is shown".into());
+                self.threads = Arc::new(group_threads(comments));
+            }
+            Err(error) => {
+                self.comment_notice = Some(format!("Comments did not load: {error}").into());
+                self.threads = Arc::default();
+            }
+        }
     }
 
     fn show(
@@ -175,6 +208,12 @@ impl PullReviewItem {
                 path: file.path().clone(),
                 additions: file.additions(),
                 deletions: file.deletions(),
+                comments: self
+                    .threads
+                    .iter()
+                    .filter(|thread| thread.path == file.path().as_ref())
+                    .map(|thread| thread.comments.len())
+                    .sum(),
             })
             .collect();
         self.grammars = Arc::new(grammars);
@@ -211,6 +250,60 @@ impl PullReviewItem {
         });
     }
 
+    /// One annotation for each thread on a file of the diff. A thread whose
+    /// line is not in the diff goes under the file's header instead.
+    fn annotations(&self, cx: &App) -> Vec<DiffAnnotation> {
+        let diff = self.diff.read(cx);
+        self.threads
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| {
+                self.files
+                    .iter()
+                    .any(|file| file.path.as_ref() == thread.path)
+            })
+            .map(|(index, thread)| {
+                let id = ("review-thread", index);
+                let position = match thread.anchor {
+                    Anchor::Line { line, old_side } => {
+                        let side = if old_side {
+                            DiffSide::Original
+                        } else {
+                            DiffSide::Modified
+                        };
+                        Some(DiffLinePosition::new(thread.path.clone(), side, line))
+                    }
+                    Anchor::File | Anchor::Outdated { .. } => None,
+                };
+                match position {
+                    Some(position) if diff.has_line(&position) => {
+                        DiffAnnotation::line(id, position)
+                    }
+                    _ => DiffAnnotation::file(id, thread.path.clone()),
+                }
+            })
+            .collect()
+    }
+
+    fn render_diff(&self, cx: &mut Context<Self>) -> Diff {
+        let threads = self.threads.clone();
+        let annotations = self.annotations(cx);
+        Diff::new(&self.diff)
+            .annotations(annotations)
+            .render_annotation(move |annotation, _, cx| {
+                // The index is the one `annotations` gave the thread.
+                let thread = match annotation.id() {
+                    gpui::ElementId::NamedInteger(_, index) => threads.get(*index as usize),
+                    _ => None,
+                };
+                match thread {
+                    Some(thread) => render_thread(thread, annotation.position().is_some(), cx),
+                    None => div().into_any_element(),
+                }
+            })
+            .size_full()
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let split = self.diff.read(cx).mode() == DiffMode::Split;
@@ -245,6 +338,30 @@ impl PullReviewItem {
                             .child(format!("{} → {}", self.target.head, self.target.base)),
                     ),
             )
+            .when_some(self.comment_notice.clone(), |header, notice| {
+                header.child(
+                    div()
+                        .max_w_80()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(notice),
+                )
+            })
+            .when(!self.files.is_empty(), |header| {
+                let comments: usize = self
+                    .threads
+                    .iter()
+                    .map(|thread| thread.comments.len())
+                    .sum();
+                header.child(div().text_xs().text_color(theme.muted_foreground).child(
+                    match comments {
+                        0 => "No review comments".to_string(),
+                        1 => "1 review comment".to_string(),
+                        count => format!("{count} review comments"),
+                    },
+                ))
+            })
             // Nothing to total while loading, or when GitHub refused the diff.
             .when(!self.files.is_empty(), |header| {
                 header.child(
@@ -348,6 +465,16 @@ impl PullReviewItem {
                             .text_color(theme.muted_foreground)
                             .child(directory),
                     )
+                    .when(file.comments > 0, |row| {
+                        row.child(
+                            h_flex()
+                                .flex_none()
+                                .gap_0p5()
+                                .text_color(theme.info)
+                                .child(Icon::new(IconName::Inbox).xsmall())
+                                .child(file.comments.to_string()),
+                        )
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -429,10 +556,88 @@ impl PullReviewItem {
                         .flex_none()
                         .child(self.render_file_list(cx)),
                 )
-                .child(resizable_panel().child(Diff::new(&self.diff).size_full()))
+                .child(resizable_panel().child(self.render_diff(cx)))
                 .into_any_element(),
         }
     }
+}
+
+/// A thread's comments, oldest first. `on_its_line` says whether it is shown
+/// under the line it is about, or has to say where that was.
+fn render_thread(thread: &ReviewThread, on_its_line: bool, cx: &mut App) -> gpui::AnyElement {
+    let theme = cx.theme();
+    let place = match thread.anchor {
+        Anchor::File => Some("On the whole file".to_string()),
+        Anchor::Outdated { line } => Some(match line {
+            Some(line) => format!("Outdated: was on line {line}"),
+            None => "Outdated".to_string(),
+        }),
+        Anchor::Line { line, .. } if !on_its_line => Some(format!("On line {line}")),
+        Anchor::Line { .. } => None,
+    };
+    let comments = thread.comments.iter().enumerate().map(|(index, comment)| {
+        let author = comment
+            .user
+            .as_ref()
+            .map_or_else(|| "unknown".to_string(), |user| user.login.clone());
+        // `2026-01-31T10:00:00Z`: the date is enough.
+        let date = comment.created_at.get(..10).unwrap_or_default().to_string();
+        let url = comment.html_url.clone();
+        v_flex()
+            .gap_1()
+            .p_2()
+            .when(index > 0, |comment| {
+                comment.border_t_1().border_color(theme.border)
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .child(div().font_semibold().child(author))
+                    .child(div().text_color(theme.muted_foreground).child(date))
+                    .child(div().flex_1())
+                    .child(
+                        Button::new(("review-comment-browser", comment.id))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ExternalLink)
+                            .tooltip("Open in Browser")
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    ),
+            )
+            .child(div().text_sm().child(TextView::markdown(
+                ("review-comment", comment.id),
+                comment.body.clone().unwrap_or_default(),
+            )))
+    });
+
+    div()
+        .w_full()
+        .p_2()
+        // The diff is set in a code font; comments are prose.
+        .font_family(theme.font_family.clone())
+        .child(
+            v_flex()
+                .w_full()
+                .max_w(px(720.))
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .text_color(theme.popover_foreground)
+                .when_some(place, |card, place| {
+                    card.child(
+                        div()
+                            .px_2()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(place),
+                    )
+                })
+                .children(comments),
+        )
+        .into_any_element()
 }
 
 impl Render for PullReviewItem {
