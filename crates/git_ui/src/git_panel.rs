@@ -122,6 +122,8 @@ use zed_actions::{
     workspace::{CopyPath, CopyRelativePath},
 };
 
+mod commit_area;
+
 const GIT_PANEL_KEY: &str = "GitPanel";
 const UPDATE_DEBOUNCE: Duration = Duration::from_millis(50);
 const RECENT_COMMIT_COUNT: usize = 3;
@@ -7277,12 +7279,20 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let menu_open = self.commit_menu_handle.is_deployed();
+        let trigger =
+            crate::render_split_button_chevron_trigger("commit-split-button-right", menu_open)
+                .disabled(disabled);
+        self.render_git_commit_menu_with_trigger(id.into(), trigger, cx)
+    }
 
-        PopoverMenu::new(id.into())
-            .trigger(
-                crate::render_split_button_chevron_trigger("commit-split-button-right", menu_open)
-                    .disabled(disabled),
-            )
+    fn render_git_commit_menu_with_trigger<T: ui::PopoverTrigger>(
+        &self,
+        id: ElementId,
+        trigger: T,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<T> {
+        PopoverMenu::new(id)
+            .trigger(trigger)
             .with_handle(self.commit_menu_handle.clone())
             .menu({
                 let git_panel = cx.weak_entity();
@@ -7663,8 +7673,7 @@ impl GitPanel {
         let settings = ThemeSettings::get_global(cx);
         let panel_editor_style =
             git_commit_editor_style(settings.git_commit_buffer_font_size(cx), cx);
-        let enable_coauthors = self.render_co_authors(cx);
-        let editor_focus_handle = self.commit_editor.focus_handle(cx);
+        let enable_coauthors = self.render_area_co_authors(cx);
         let branch = active_repository.read(cx).branch.clone();
         let head_commit = active_repository.read(cx).head_commit.clone();
 
@@ -7686,78 +7695,9 @@ impl GitPanel {
             false
         };
 
-        let vertical_buttons = v_flex()
-            .h_full()
-            .gap_px()
-            .p_1p5()
-            .child(
-                IconButton::new("expand-commit-editor", IconName::MaximizeAlt)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Hidden)
-                    .hover_color(Color::Muted)
-                    .tooltip({
-                        move |_window, cx| {
-                            Tooltip::for_action_in(
-                                "Open Commit Modal",
-                                &git::ExpandCommitEditor,
-                                &editor_focus_handle,
-                                cx,
-                            )
-                        }
-                    })
-                    .on_click(cx.listener({
-                        move |_, _, window, cx| {
-                            window.dispatch_action(git::ExpandCommitEditor.boxed_clone(), cx)
-                        }
-                    })),
-            )
-            .child({
-                let (icon, label) = if self.commit_editor_layout.is_expanded() {
-                    (IconName::Minimize, "Collapse Commit Editor")
-                } else {
-                    (IconName::Maximize, "Expand Commit Editor")
-                };
-                let focus_handle = self.list_focus_handle.clone();
-
-                IconButton::new("fill-commit-editor", icon)
-                    .icon_size(IconSize::Small)
-                    .icon_color(Color::Hidden)
-                    .hover_color(Color::Muted)
-                    .tooltip({
-                        move |_window, cx| {
-                            Tooltip::for_action_in(
-                                label,
-                                &git::ToggleFillCommitEditor,
-                                &focus_handle,
-                                cx,
-                            )
-                        }
-                    })
-                    .on_click(cx.listener({
-                        move |_, _, window, cx| {
-                            window.dispatch_action(git::ToggleFillCommitEditor.boxed_clone(), cx)
-                        }
-                    }))
-            });
-
+        let vertical_buttons = self.render_area_editor_buttons(cx);
         let collapsed = self.commit_editor_layout.is_collapsed();
-        let toggle_commit_editor_button = {
-            let (icon, label) = if collapsed {
-                (IconName::ChevronUp, "Show Commit Editor")
-            } else {
-                (IconName::ChevronDown, "Hide Commit Editor")
-            };
-            let focus_handle = self.list_focus_handle.clone();
-
-            IconButton::new("toggle-commit-editor", icon)
-                .icon_size(IconSize::Small)
-                .tooltip(move |_window, cx| {
-                    Tooltip::for_action_in(label, &git::ToggleCommitEditor, &focus_handle, cx)
-                })
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    window.dispatch_action(git::ToggleCommitEditor.boxed_clone(), cx)
-                }))
-        };
+        let toggle_commit_editor_button = self.render_area_toggle_editor_button();
 
         let footer = v_flex()
             .when(self.commit_editor_layout.is_expanded(), |this| {
@@ -7848,13 +7788,13 @@ impl GitPanel {
                                 h_flex()
                                     .gap_0p5()
                                     .child(toggle_commit_editor_button)
-                                    .children(self.render_generate_commit_message_button(true, cx)),
+                                    .children(self.render_area_generate_button(cx)),
                             )
                             .child(
                                 h_flex()
                                     .gap_0p5()
                                     .children(enable_coauthors)
-                                    .child(self.render_commit_button(cx)),
+                                    .child(self.render_area_commit_button(cx)),
                             ),
                     ),
             );
@@ -7862,6 +7802,9 @@ impl GitPanel {
         Some(footer)
     }
 
+    // Replaced by `commit_area::render_area_commit_button`; kept so upstream's
+    // changes to it merge and can be carried across.
+    #[allow(dead_code)]
     fn render_commit_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (can_commit, tooltip) = self.configure_commit_button(cx);
         let title = self.commit_button_title();
@@ -7956,12 +7899,7 @@ impl GitPanel {
                             .truncate(),
                     ),
             )
-            .child(
-                Button::new("cancel", "Cancel")
-                    .label_size(LabelSize::Small)
-                    .layer(ElevationIndex::ModalSurface)
-                    .on_click(cx.listener(|this, _, _, cx| this.set_amend_pending(false, cx))),
-            )
+            .child(self.render_area_cancel_amend_button(cx))
     }
 
     fn render_previous_commit(
@@ -8027,43 +7965,9 @@ impl GitPanel {
                     h_flex()
                         .gap_0p5()
                         .when(commit.has_parent, |this| {
-                            let has_unstaged = self.has_unstaged_changes();
-                            this.child(
-                                IconButton::new("undo", IconName::Undo)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(move |_window, cx| {
-                                        Tooltip::with_meta(
-                                            "Uncommit",
-                                            Some(&git::Uncommit),
-                                            if has_unstaged {
-                                                "git reset HEAD^ --soft"
-                                            } else {
-                                                "git reset HEAD^"
-                                            },
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.uncommit(window, cx)
-                                        }),
-                                    ),
-                            )
+                            this.child(self.render_area_uncommit_button(cx))
                         })
-                        .child(
-                            IconButton::new("git-graph-button", IconName::GitGraph)
-                                .icon_size(IconSize::Small)
-                                .tooltip(|_window, cx| {
-                                    Tooltip::for_action(
-                                        "Open Git Graph",
-                                        &crate::git_graph::Open,
-                                        cx,
-                                    )
-                                })
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(crate::git_graph::Open.boxed_clone(), cx)
-                                }),
-                        ),
+                        .child(self.render_area_git_graph_button()),
                 ),
         )
     }
