@@ -787,17 +787,23 @@ impl Render for ScaffoldPanel {
         let (sidebar, border, danger) = (theme.sidebar, theme.border, theme.danger);
         let query = self.search.read(cx).value().trim().to_lowercase();
 
-        let header = PanelHeader::new("Scaffold").actions([Button::new("scaffold-check")
-            .ghost()
-            .small()
-            .label(if self.checking {
-                "Checking…"
-            } else {
-                "Check for updates"
-            })
-            .disabled(self.checking)
-            .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx)))
-            .into_any_element()]);
+        // The same box as the panel's dock button.
+        let header_icon = gpui_component::Icon::empty()
+            .path("icons/box.svg")
+            .text_color(cx.theme().foreground);
+        let header = PanelHeader::new("Scaffold")
+            .icon(header_icon)
+            .actions([Button::new("scaffold-check")
+                .ghost()
+                .small()
+                .label(if self.checking {
+                    "Checking…"
+                } else {
+                    "Check for updates"
+                })
+                .disabled(self.checking)
+                .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(cx)))
+                .into_any_element()]);
 
         let body = match &self.listing {
             Listing::Loading => h_flex()
