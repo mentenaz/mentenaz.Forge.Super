@@ -92,8 +92,51 @@ impl HelmPanel {
             .size_full()
             .child(stats)
             .child(Separator::horizontal())
-            .child(self.profile_menu_list.element())
+            .child(v_flex().p_3().gap_2().children(card_rows(
+                self.profile_rows()
+                    .iter()
+                    .map(|row| self.profile_card(row, cx))
+                    .collect(),
+            )))
             .into_any_element()
+    }
+
+    fn profile_card(&self, row: &NavRow, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let id = row.id;
+        // The count the row carries, when it has one.
+        let count = row.hint.as_deref().and_then(|hint| hint.parse().ok());
+        // The editor's own icons stand in where the library ships none.
+        let (icon, description) = match id {
+            "edit-profile" => (
+                Icon::empty().path("icons/pencil.svg"),
+                "Name, bio and links".to_string(),
+            ),
+            "repos" => (
+                Icon::new(IconName::FolderOpen),
+                counted(count.unwrap_or(0), "repository", "repositories"),
+            ),
+            "orgs" => (
+                Icon::new(IconName::Building2),
+                counted(count.unwrap_or(0), "organization", "organizations"),
+            ),
+            "invitations" => (
+                Icon::empty().path("icons/envelope.svg"),
+                counted(count.unwrap_or(0), "waiting", "waiting"),
+            ),
+            _ => (
+                Icon::empty().path("icons/lock.svg"),
+                "Opens github.com".to_string(),
+            ),
+        };
+        nav_card(
+            format!("helm-profile-{id}"),
+            CardPicture::Icon(icon),
+            row.label,
+            Some(description),
+            false,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.open_profile_row(id, window, cx)))
     }
 
     /// The rows of the Profile screen's menu. Organizations and Invitations
@@ -137,7 +180,7 @@ impl HelmPanel {
         rows
     }
 
-    /// What a click or `enter` on a Profile menu row does.
+    /// What a click on a Profile card does.
     pub(super) fn open_profile_row(
         &mut self,
         id: &str,
@@ -228,12 +271,60 @@ impl HelmPanel {
         )
     }
 
-    /// Main menu — mirrors the old `MenuScreen`. Every row is wired to a real
-    /// destination (Profile/OrgList/RepoList/Create Repository/Logout);
-    /// Organizations only shows once real org data confirms the account
-    /// actually belongs to any.
-    pub(super) fn render_menu(&self, _cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().child(self.menu_list.element())
+    /// Main menu: a card for each destination, with Logout across the
+    /// bottom. Organizations only shows once real org data confirms the
+    /// account actually belongs to any.
+    pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (logout, items): (Vec<_>, Vec<_>) =
+            self.menu_rows().into_iter().partition(|item| item.danger);
+        let cards = items.iter().map(|item| self.menu_card(item, cx)).collect();
+        v_flex()
+            .size_full()
+            .p_3()
+            .gap_2()
+            .children(card_rows(cards))
+            .children(logout.iter().map(|item| self.menu_card(item, cx)))
+    }
+
+    fn menu_card(&self, item: &MenuItem, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let id = item.id;
+        let (icon, description) = match id {
+            "profile" => (
+                Icon::new(IconName::User),
+                "Your details and account".to_string(),
+            ),
+            "orgs" => (
+                Icon::new(IconName::Building2),
+                counted(
+                    self.org_logins.items.len() as u64,
+                    "organization",
+                    "organizations",
+                ),
+            ),
+            "repos" => (
+                Icon::new(IconName::FolderOpen),
+                "Browse and clone yours".to_string(),
+            ),
+            "github-search" => (
+                Icon::new(IconName::Search),
+                "Find any repository".to_string(),
+            ),
+            "create" => (Icon::new(IconName::Plus), "Start a new one".to_string()),
+            _ => (
+                // The editor's own icon: the library does not ship a sign-out one.
+                Icon::empty().path("icons/exit.svg"),
+                "Sign out of GitHub".to_string(),
+            ),
+        };
+        nav_card(
+            format!("helm-menu-{id}"),
+            CardPicture::Icon(icon),
+            item.label,
+            Some(description),
+            item.danger,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| this.open_menu_row(id, window, cx)))
     }
 
     /// The main menu's rows.
@@ -275,7 +366,7 @@ impl HelmPanel {
         .collect()
     }
 
-    /// What a click or `enter` on a main menu row does.
+    /// What a click on a main menu card does.
     pub(super) fn open_menu_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             "logout" => self.handle_logout(cx),
@@ -383,44 +474,4 @@ impl HelmPanel {
             )
             .into_any_element()
     }
-}
-
-/// One row of the main menu. Logout is drawn in the danger colour.
-pub(super) fn menu_row(ix: usize, item: &MenuItem, cx: &App) -> ListItem {
-    let muted_foreground = cx.theme().muted_foreground;
-    let label_color = if item.danger {
-        cx.theme().danger
-    } else {
-        cx.theme().foreground
-    };
-    ListItem::new(("helm-menu", ix))
-        .child(div().text_color(label_color).child(item.label))
-        .suffix(move |_, _| {
-            Icon::new(IconName::ChevronRight)
-                .xsmall()
-                .text_color(muted_foreground)
-        })
-}
-
-/// One row of the Profile screen's menu, with its count when it has one.
-pub(super) fn profile_row(ix: usize, row: &NavRow, cx: &App) -> ListItem {
-    let muted_foreground = cx.theme().muted_foreground;
-    let foreground = cx.theme().foreground;
-    let hint = row.hint.clone();
-    ListItem::new(("helm-profile", ix))
-        .child(div().text_color(foreground).child(row.label))
-        .suffix(move |_, _| {
-            h_flex()
-                .items_center()
-                .gap_2()
-                .children(
-                    hint.clone()
-                        .map(|hint| div().text_color(muted_foreground).child(hint)),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .xsmall()
-                        .text_color(muted_foreground),
-                )
-        })
 }

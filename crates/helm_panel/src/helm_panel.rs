@@ -12,6 +12,7 @@ mod activity;
 mod attach;
 mod auth;
 mod branches;
+mod cards;
 mod changes;
 mod clone;
 mod collaborators;
@@ -99,6 +100,7 @@ use helm_backend::github::{
 };
 use helm_backend::{EventRecvError, on_tokio};
 pub use helm_panel_settings::{HelmAccount, HelmAccountSource, HelmPanelSettings};
+use cards::{CardPicture, card_rows, counted, nav_card};
 use helm_ui::*;
 pub use repo_access::RepoAccess;
 use pull_review_tab::*;
@@ -301,7 +303,6 @@ pub struct HelmPanel {
     account: String,
     scopes: Vec<String>,
     org_logins: Section<String>,
-    org_logins_list: ListView,
     user: Option<GitHubUser>,
     /// Pending repo invitations the signed-in user hasn't accepted yet —
     /// just a count, surfaced as the hint badge on the Profile screen's
@@ -320,9 +321,6 @@ pub struct HelmPanel {
     /// screen.
     org_members: Section<OrgMember>,
     org_members_list: ListView,
-    /// The main menu and the Profile screen's menu.
-    menu_list: ListView,
-    profile_menu_list: ListView,
 
     // Repos
     repos: Section<Repo>,
@@ -564,7 +562,6 @@ impl HelmPanel {
                 account: String::new(),
                 scopes: Vec::new(),
                 org_logins: Section::default(),
-                org_logins_list: lists::org_logins_list(window, cx),
                 user: None,
                 repo_invitation_count: 0,
                 selected_org: None,
@@ -572,8 +569,6 @@ impl HelmPanel {
                 org_role: None,
                 org_members: Section::default(),
                 org_members_list: lists::org_members_list(window, cx),
-                menu_list: lists::menu_list(window, cx),
-                profile_menu_list: lists::profile_menu_list(window, cx),
                 repos: Section::default(),
                 repos_shown: Vec::new(),
                 repos_page: 1,
@@ -602,10 +597,10 @@ impl HelmPanel {
                 collaborators_list: lists::collaborators_list(window, cx),
                 issues: Section::default(),
                 issues_list: lists::issues_list(window, cx),
-                issues_filter: "open".into(),
+                issues_filter: "all".into(),
                 pulls: Section::default(),
                 pulls_list: lists::pulls_list(window, cx),
-                pulls_filter: "open".into(),
+                pulls_filter: "all".into(),
                 selected_issue: None,
                 selected_pr: None,
                 detail_comments: Vec::new(),

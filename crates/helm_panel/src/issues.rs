@@ -2,7 +2,10 @@
 //! screen. The state filter and the comment thread are shared with the pull
 //! request screens in `pulls.rs`.
 
-use gpui_component::text::TextView;
+use gpui_component::{
+    tab::{Tab, TabBar, TabVariant},
+    text::TextView,
+};
 
 use super::*;
 
@@ -128,17 +131,16 @@ impl HelmPanel {
             .gap_2()
             .p_3()
             .child(
-                h_flex().child(
-                    ButtonGroup::new("helm-comment-view")
-                        .outline()
-                        .xsmall()
-                        .child(Button::new("write").label("Write").selected(!preview))
-                        .child(Button::new("preview").label("Preview").selected(preview))
-                        .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
-                            this.comment_preview = selected.contains(&1);
-                            cx.notify();
-                        })),
-                ),
+                TabBar::new("helm-comment-view")
+                    .with_variant(TabVariant::Underline)
+                    .xsmall()
+                    .selected_index(usize::from(preview))
+                    .child(Tab::new().label("Write"))
+                    .child(Tab::new().label("Preview"))
+                    .on_click(cx.listener(|this, selected: &usize, _, cx| {
+                        this.comment_preview = *selected == 1;
+                        cx.notify();
+                    })),
             )
             .child(body)
             .child(
@@ -274,7 +276,7 @@ impl HelmPanel {
         self.detail_poll = Some((number, task));
     }
 
-    /// The Open / Closed / All switch of the Issues and Pulls screens.
+    /// The All / Open / Closed tabs of the Issues and Pulls screens.
     /// `current` is the filter in force.
     pub(super) fn state_filter(
         &self,
@@ -282,19 +284,19 @@ impl HelmPanel {
         current: &str,
         screen: HelmScreen,
         cx: &mut Context<Self>,
-    ) -> ButtonGroup {
-        const FILTERS: [(&str, &str); 3] = [("Open", "open"), ("Closed", "closed"), ("All", "all")];
-        ButtonGroup::new(id)
-            .outline()
-            .compact()
-            .small()
-            .children(FILTERS.iter().enumerate().map(|(ix, (label, filter))| {
-                Button::new(("helm-state-filter", ix))
-                    .label(*label)
-                    .selected(current == *filter)
-            }))
-            .on_click(cx.listener(move |this, clicked: &Vec<usize>, _, cx| {
-                if let Some((_, filter)) = clicked.first().and_then(|ix| FILTERS.get(*ix)) {
+    ) -> TabBar {
+        const FILTERS: [(&str, &str); 3] = [("All", "all"), ("Open", "open"), ("Closed", "closed")];
+        let selected = FILTERS
+            .iter()
+            .position(|(_, filter)| current == *filter)
+            .unwrap_or_default();
+        TabBar::new(id)
+            .with_variant(TabVariant::Underline)
+            .xsmall()
+            .selected_index(selected)
+            .children(FILTERS.iter().map(|(label, _)| Tab::new().label(*label)))
+            .on_click(cx.listener(move |this, clicked: &usize, _, cx| {
+                if let Some((_, filter)) = FILTERS.get(*clicked) {
                     this.set_tab_filter(screen, filter, cx);
                 }
             }))

@@ -90,31 +90,40 @@ impl HelmPanel {
         )
     }
 
-    /// The org list — mirrors the old `OrgListScreen`.
+    /// The org list: a card for each, with its own picture. The organizations
+    /// arrive with sign-in, so there is no load of its own to wait for.
     pub(super) fn render_org_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        self.list_screen(
-            self.org_logins.status_for::<HelmPanel>(),
-            &self.org_logins_list,
-            None,
-            // The organisations arrive with sign-in, so this list has no
-            // load of its own to wait for or to fail.
-            ListLabels {
-                loading: "Loading organizations…",
-                error: "Failed to load organizations",
-                empty: "No organizations",
-            },
-            |_, _| {},
-            cx,
-        )
+        if self.org_logins.items.is_empty() {
+            return note_screen("No organizations", cx);
+        }
+        let cards = self
+            .org_logins
+            .items
+            .iter()
+            .map(|org| {
+                let chosen = org.clone();
+                nav_card(
+                    format!("helm-org-{org}"),
+                    CardPicture::Avatar(org.clone()),
+                    org.clone(),
+                    None,
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.select_org(chosen.clone(), cx)))
+            })
+            .collect();
+        v_flex()
+            .p_3()
+            .gap_2()
+            .children(card_rows(cards))
+            .into_any_element()
     }
 
     /// The selected org's detail — mirrors the old `OrgDetailScreen`.
     /// "Repositories" shows the org's real repo count and routes into
     /// `RepoList` via [`Self::open_repo_list`].
     pub(super) fn render_org_detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted_foreground = cx.theme().muted_foreground;
-        let foreground = cx.theme().foreground;
-
         if self.load_state == LoadState::Loading {
             return loading_screen("Loading organization…", cx);
         }
@@ -211,50 +220,29 @@ impl HelmPanel {
                     .child(Separator::horizontal())
             })
             .child(
-                ListItem::new("helm-org-repositories")
-                    .child(div().text_color(foreground).child("Repositories"))
-                    .suffix(move |_, _| {
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_color(muted_foreground)
-                                    .child(total_repos.to_string()),
-                            )
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .xsmall()
-                                    .text_color(muted_foreground),
-                            )
-                    })
+                v_flex().p_3().gap_2().children(card_rows(vec![
+                    nav_card(
+                        "helm-org-repositories",
+                        CardPicture::Icon(Icon::new(IconName::FolderOpen)),
+                        "Repositories",
+                        Some(counted(total_repos, "repository", "repositories")),
+                        false,
+                        cx,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.open_repo_list(cx))),
-            )
-            .child(
-                ListItem::new("helm-org-members")
-                    .child(div().text_color(foreground).child("Members"))
-                    .suffix(move |_, _| {
-                        Icon::new(IconName::ChevronRight)
-                            .xsmall()
-                            .text_color(muted_foreground)
-                    })
+                    nav_card(
+                        "helm-org-members",
+                        CardPicture::Icon(Icon::empty().path("icons/user_group.svg")),
+                        "Members",
+                        Some("Who belongs".to_string()),
+                        false,
+                        cx,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.open_org_members(cx))),
+                ])),
             )
             .into_any_element()
     }
-}
-
-/// One row of the Organizations screen.
-pub(super) fn org_row(ix: usize, org: &String, cx: &App) -> ListItem {
-    let foreground = cx.theme().foreground;
-    let muted_foreground = cx.theme().muted_foreground;
-    ListItem::new(("helm-org", ix))
-        .child(div().text_color(foreground).child(org.clone()))
-        .suffix(move |_, _| {
-            Icon::new(IconName::ChevronRight)
-                .xsmall()
-                .text_color(muted_foreground)
-        })
 }
 
 /// One row of an organisation's Members screen.

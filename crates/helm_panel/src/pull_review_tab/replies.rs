@@ -1,6 +1,7 @@
 //! A thread's card in the review tab, and the reply being written under it.
 
 use gpui::WeakEntity;
+use gpui_component::tab::{Tab, TabBar, TabVariant};
 use helm_backend::github::helm_app_settings_url;
 
 use super::super::review_threads::quote;
@@ -304,27 +305,22 @@ fn render_reply(
     let send = tab.clone();
     footer
         .child(
-            h_flex().child(
-                ButtonGroup::new(("review-reply-view", thread))
-                    .outline()
-                    .xsmall()
-                    .child(Button::new("write").label("Write").selected(!draft.preview))
-                    .child(
-                        Button::new("preview")
-                            .label("Preview")
-                            .selected(draft.preview),
-                    )
-                    .on_click(move |selected: &Vec<usize>, _, cx| {
-                        let preview = selected.contains(&1);
-                        tabs.update(cx, |tab, cx| {
-                            if let Some(draft) = tab.drafts.get_mut(&thread) {
-                                draft.preview = preview;
-                                cx.notify();
-                            }
-                        })
-                        .log_err();
-                    }),
-            ),
+            TabBar::new(("review-reply-view", thread))
+                .with_variant(TabVariant::Underline)
+                .xsmall()
+                .selected_index(usize::from(draft.preview))
+                .child(Tab::new().label("Write"))
+                .child(Tab::new().label("Preview"))
+                .on_click(move |selected: &usize, _, cx| {
+                    let preview = *selected == 1;
+                    tabs.update(cx, |tab, cx| {
+                        if let Some(draft) = tab.drafts.get_mut(&thread) {
+                            draft.preview = preview;
+                            cx.notify();
+                        }
+                    })
+                    .log_err();
+                }),
         )
         .child(body)
         .when_some(draft.error.clone(), |footer, error| {
