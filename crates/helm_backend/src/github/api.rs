@@ -1629,6 +1629,18 @@ pub async fn gh_list_pull_commits(
     Ok(commits)
 }
 
+/// Turns a pull request into a draft, or marks it ready for review.
+pub async fn gh_set_pull_draft(pull: &str, draft: bool, state: &GhState) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_pull_draft(pull, draft)).await?;
+    let doing = if draft {
+        "convert it to a draft"
+    } else {
+        "mark it ready for review"
+    };
+    graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(

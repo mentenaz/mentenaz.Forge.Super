@@ -697,6 +697,9 @@ pub struct Pull {
     pub base: PullRef,
     #[serde(default)]
     pub draft: bool,
+    /// The GraphQL id, which changing `draft` takes.
+    #[serde(default)]
+    pub node_id: String,
     /// Accounts asked to review that have not yet. GitHub takes a name off
     /// once its review is in.
     #[serde(default)]

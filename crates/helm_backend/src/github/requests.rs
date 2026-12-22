@@ -287,6 +287,25 @@ pub fn set_file_viewed(pull: &str, path: &str, viewed: bool) -> ApiRequest {
     )
 }
 
+const READY_MUTATION: &str = "\
+mutation($pull: ID!) {
+  markPullRequestReadyForReview(input: {pullRequestId: $pull}) { clientMutationId }
+}";
+
+const DRAFT_MUTATION: &str = "\
+mutation($pull: ID!) {
+  convertPullRequestToDraft(input: {pullRequestId: $pull}) { clientMutationId }
+}";
+
+/// Marks a pull request as ready for review, or turns it back into a draft,
+/// which only the GraphQL API can do. `pull` is its GraphQL id.
+pub fn set_pull_draft(pull: &str, draft: bool) -> ApiRequest {
+    graphql(
+        if draft { DRAFT_MUTATION } else { READY_MUTATION },
+        json!({ "pull": pull }),
+    )
+}
+
 /// GitHub's GraphQL query for the branches and tags of a repository whose
 /// names contain `$query`, anywhere in them. The REST API can only match
 /// the start of a ref's name (`git/matching-refs`).
@@ -967,6 +986,18 @@ mod tests {
                 format!("{method} /repos/o/r/pulls/7/requested_reviewers")
             );
             assert_eq!(request.body, Some(json!({ "reviewers": ["ana"] })));
+        }
+    }
+
+    #[test]
+    fn draft_requests() {
+        for (draft, mutation) in [
+            (true, "convertPullRequestToDraft"),
+            (false, "markPullRequestReadyForReview"),
+        ] {
+            let body = set_pull_draft("P1", draft).body.unwrap();
+            assert_eq!(body["variables"]["pull"], "P1");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
         }
     }
 
