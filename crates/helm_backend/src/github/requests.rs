@@ -663,6 +663,44 @@ pub fn update_pull_branch(owner: &str, name: &str, number: u64, head: &str) -> A
     )
 }
 
+/// An issue, or a pull request read as one.
+pub fn issue(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/issues/{number}")))
+}
+
+/// The labels a repository has.
+pub fn repo_labels(owner: &str, name: &str) -> ApiRequest {
+    get(repo_path(owner, name, "/labels?per_page=100"))
+}
+
+/// The accounts that can be assigned in a repository.
+pub fn repo_assignees(owner: &str, name: &str) -> ApiRequest {
+    get(repo_path(owner, name, "/assignees?per_page=100"))
+}
+
+/// Puts a label on an issue or pull request, or takes it off.
+pub fn set_label(owner: &str, name: &str, number: u64, label: &str, on: bool) -> ApiRequest {
+    let labels = format!("/issues/{number}/labels");
+    if on {
+        with_body(
+            "POST",
+            repo_path(owner, name, &labels),
+            json!({ "labels": [label] }),
+        )
+    } else {
+        delete(repo_path(owner, name, &format!("{labels}/{}", seg(label))))
+    }
+}
+
+/// Assigns an account to an issue or pull request, or unassigns it.
+pub fn set_assignee(owner: &str, name: &str, number: u64, login: &str, on: bool) -> ApiRequest {
+    with_body(
+        if on { "POST" } else { "DELETE" },
+        repo_path(owner, name, &format!("/issues/{number}/assignees")),
+        json!({ "assignees": [login] }),
+    )
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -1036,6 +1074,20 @@ mod tests {
         let request = update_pull_branch("o", "r", 7, "abc");
         assert_eq!(line(&request), "PUT /repos/o/r/pulls/7/update-branch");
         assert_eq!(request.body, Some(json!({ "expected_head_sha": "abc" })));
+    }
+
+    #[test]
+    fn label_and_assignee_requests() {
+        assert_eq!(
+            line(&set_label("o", "r", 7, "good first issue", false)),
+            "DELETE /repos/o/r/issues/7/labels/good%20first%20issue"
+        );
+        let add = set_label("o", "r", 7, "bug", true);
+        assert_eq!(line(&add), "POST /repos/o/r/issues/7/labels");
+        assert_eq!(add.body, Some(json!({ "labels": ["bug"] })));
+        let off = set_assignee("o", "r", 7, "ana", false);
+        assert_eq!(line(&off), "DELETE /repos/o/r/issues/7/assignees");
+        assert_eq!(off.body, Some(json!({ "assignees": ["ana"] })));
     }
 
     #[test]

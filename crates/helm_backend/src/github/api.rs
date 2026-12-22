@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1662,6 +1662,41 @@ pub async fn gh_update_pull_branch(
     fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
         .await
         .map(|_| ())
+}
+
+/// The labels and assignees of an issue or pull request.
+pub async fn gh_get_issue_meta(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<IssueMeta, GhError> {
+    fetch(state, requests::issue(owner, repo, number)).await
+}
+
+/// The names of a repository's labels.
+pub async fn gh_list_labels(
+    owner: &str,
+    repo: &str,
+    state: &GhState,
+) -> Result<Vec<String>, GhError> {
+    let labels: Vec<GhListLabel> = fetch(state, requests::repo_labels(owner, repo)).await?;
+    Ok(labels.into_iter().map(|label| label.name).collect())
+}
+
+/// The logins that can be assigned.
+pub async fn gh_list_assignees(
+    owner: &str,
+    repo: &str,
+    state: &GhState,
+) -> Result<Vec<String>, GhError> {
+    let people: Vec<GhListUser> = fetch(state, requests::repo_assignees(owner, repo)).await?;
+    Ok(people.into_iter().map(|person| person.login).collect())
+}
+
+/// Sends a label or assignee change.
+pub async fn gh_change_issue(request: requests::ApiRequest, state: &GhState) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(state, request).await.map(|_| ())
 }
 
 /// Submits a review. See [`requests::create_review`].

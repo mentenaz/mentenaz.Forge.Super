@@ -634,6 +634,15 @@ pub struct GhListLabel {
     pub name: String,
 }
 
+/// The labels and assignees of an issue or a pull request.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct IssueMeta {
+    #[serde(default)]
+    pub labels: Vec<GhListLabel>,
+    #[serde(default)]
+    pub assignees: Vec<GhListUser>,
+}
+
 /// One item from `/repos/{owner}/{repo}/issues`. Issues and PRs share that
 /// endpoint — a non-null `pull_request` marks an item as a PR, which the
 /// Issues tab filters out (the PRs tab uses `/pulls` directly instead).
