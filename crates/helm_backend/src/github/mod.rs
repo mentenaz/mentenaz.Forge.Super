@@ -31,7 +31,8 @@ pub use api::{
 };
 pub use api::{
     gh_accept_org_invitation, gh_accept_repo_invitation, gh_add_collaborator, gh_create_pull,
-    gh_create_issue_comment, gh_create_release, gh_create_repo, gh_decline_org_invitation,
+    gh_create_issue_comment, gh_create_release, gh_create_repo, gh_create_review,
+    gh_create_review_comment, gh_list_pull_reviews, gh_decline_org_invitation,
     gh_decline_repo_invitation, gh_delete_branch, gh_get_pull, gh_get_pull_diff, gh_list_emojis, gh_list_review_comments, gh_reply_to_review_comment, gh_list_check_runs, gh_merge_pull,
     gh_update_pull, gh_get_branches, gh_get_collaborators, gh_get_combined_status, gh_get_current_user,
     gh_get_org_detail, gh_get_org_logins, gh_get_org_role, gh_get_repo, gh_get_repo_invitations,
@@ -41,7 +42,10 @@ pub use api::{
     gh_list_issue_comments, gh_list_issues, gh_list_org_invitations, gh_list_package_versions,
     gh_list_packages, gh_list_pulls, gh_list_recent_commits, gh_list_releases,
     gh_list_secret_scanning_alerts, gh_list_tags, gh_list_workflow_runs, gh_remove_collaborator,
-    gh_search_refs, gh_update_repo, gh_update_topics, gh_update_user, RefMatches,
+    gh_search_refs, gh_update_repo, gh_update_topics, gh_update_user, RefMatches, ThreadState,
+    gh_list_review_threads, gh_set_thread_resolved, gh_update_review_comment,
+    gh_delete_review_comment, gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles,
+    gh_list_viewed_files, gh_set_file_viewed, gh_set_review_request, gh_list_pull_commits, gh_set_pull_draft,
 };
 pub use cache::{CachedResponse, MAX_CACHED_RESPONSES, RateLimit, ResponseCache};
 pub use clone::{
@@ -64,7 +68,7 @@ pub use types::{
     CommitDetail, CommitFile, CommitSummary, CompareFile, CompareResult, Deployment,
     FileClassification, GhState, GitHubUser, GitHubUserDetail, Issue, MAX_CONCURRENT_REQUESTS,
     MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TEXT_BYTES, MergeResult, OrgDetail, OrgInvitation, OrgMember, Package,
-    PackageVersion, Pull, Readme, RefMovement, Release, ReviewComment, Repo, RepoInvitation, RepoPermission,
+    PackageVersion, Pull, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
     RepoPermissions, RepoRef, RepoTraffic, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchCodeMatchFragment, SearchRepoResult, Tag, TreeEntry, TreeEntryKind, TreeLoadResult,
     TreeNode, WorkflowJob, WorkflowRun, build_tree, classify_file, classify_ref_movement,

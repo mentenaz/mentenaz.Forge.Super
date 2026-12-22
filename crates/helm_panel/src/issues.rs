@@ -65,6 +65,7 @@ impl HelmPanel {
     pub(super) fn reset_comment_box(&mut self) {
         self.comment_sending = false;
         self.clear_comment_input = true;
+        self.comment_edit = None;
     }
 
     /// The number of the issue or pull request on screen.
@@ -94,7 +95,7 @@ impl HelmPanel {
 
     /// Adds `body` as a quote below whatever is in the comment box, and
     /// puts the cursor there.
-    fn quote_in_comment_box(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn quote_in_comment_box(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_preview = false;
         self.comment_input.update(cx, |input, cx| {
             let written = input.value().trim_end().to_string();
@@ -264,6 +265,8 @@ impl HelmPanel {
                         this.fetch_detail_comments(number, true, cx);
                         if this.screen == HelmScreen::PrDetail {
                             this.refresh_pr(number, true, cx);
+                            this.fetch_pr_reviews(number, true, cx);
+                            this.fetch_pr_commits(number, true, cx);
                         }
                         true
                     })
@@ -471,9 +474,6 @@ impl HelmPanel {
     /// (see that field's doc comment). Each comment's body renders as
     /// markdown too, same as the issue/PR body above it.
     pub(super) fn render_comment_thread(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let foreground = cx.theme().foreground;
-        let border = cx.theme().border;
-
         if self.detail_comments_state == LoadState::Loading {
             return loading_screen("Loading comments…", cx);
         }
@@ -495,46 +495,11 @@ impl HelmPanel {
         v_flex()
             .gap_3()
             .p_3()
-            .children(self.detail_comments.iter().map(|comment| {
-                let author = comment
-                    .user
-                    .as_ref()
-                    .map(|u| u.login.clone())
-                    .unwrap_or_default();
-                let quoted = comment.body.clone().unwrap_or_default();
-                v_flex()
-                    .gap_1()
-                    .pb_3()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(foreground)
-                                    .child(author),
-                            )
-                            .child(
-                                Button::new(("helm-comment-quote", comment.id))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Quote reply")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.quote_in_comment_box(&quoted, window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(markdown(with_emojis(
-                                comment.body.as_deref().unwrap_or_default(),
-                            ))),
-                    )
-            }))
+            .children(
+                self.detail_comments
+                    .iter()
+                    .map(|comment| self.render_conversation_comment(comment, cx)),
+            )
             .into_any_element()
     }
 }

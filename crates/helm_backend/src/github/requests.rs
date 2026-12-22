@@ -12,6 +12,8 @@
 
 use serde_json::{Value, json};
 
+use super::types::{NewReviewComment, ReviewVerdict};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApiResponseFormat {
     Json,
@@ -180,6 +182,128 @@ pub fn update_topics(owner: &str, name: &str, topics: &[String]) -> ApiRequest {
 
 pub fn branches(owner: &str, name: &str) -> ApiRequest {
     get(repo_path(owner, name, "/branches?per_page=100"))
+}
+
+const REVIEW_THREADS_QUERY: &str = "\
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved viewerCanResolve viewerCanUnresolve
+          resolvedBy { login }
+          comments(first: 1) { nodes { fullDatabaseId } }
+        }
+      }
+    }
+  }
+}";
+
+const RESOLVE_THREAD_MUTATION: &str = "\
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { id } }
+}";
+
+const UNRESOLVE_THREAD_MUTATION: &str = "\
+mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { id } }
+}";
+
+fn graphql(query: &str, variables: Value) -> ApiRequest {
+    ApiRequest {
+        rate_limit_resource: "graphql",
+        ..with_body(
+            "POST",
+            "/graphql".to_string(),
+            json!({ "query": query, "variables": variables }),
+        )
+    }
+}
+
+/// A hundred of a pull request's review threads and whether each is
+/// resolved, which only the GraphQL API says. `after` continues a list.
+pub fn review_threads(owner: &str, name: &str, number: u64, after: Option<&str>) -> ApiRequest {
+    graphql(
+        REVIEW_THREADS_QUERY,
+        json!({ "owner": owner, "name": name, "number": number, "after": after }),
+    )
+}
+
+/// Resolves a review thread, or opens it again. `thread` is its GraphQL id.
+pub fn set_thread_resolved(thread: &str, resolved: bool) -> ApiRequest {
+    graphql(
+        if resolved {
+            RESOLVE_THREAD_MUTATION
+        } else {
+            UNRESOLVE_THREAD_MUTATION
+        },
+        json!({ "thread": thread }),
+    )
+}
+
+const VIEWED_FILES_QUERY: &str = "\
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}";
+
+const MARK_VIEWED_MUTATION: &str = "\
+mutation($pull: ID!, $path: String!) {
+  markFileAsViewed(input: {pullRequestId: $pull, path: $path}) { clientMutationId }
+}";
+
+const UNMARK_VIEWED_MUTATION: &str = "\
+mutation($pull: ID!, $path: String!) {
+  unmarkFileAsViewed(input: {pullRequestId: $pull, path: $path}) { clientMutationId }
+}";
+
+/// A hundred of a pull request's files and whether the signed-in account has
+/// marked each as viewed. `after` continues a list.
+pub fn viewed_files(owner: &str, name: &str, number: u64, after: Option<&str>) -> ApiRequest {
+    graphql(
+        VIEWED_FILES_QUERY,
+        json!({ "owner": owner, "name": name, "number": number, "after": after }),
+    )
+}
+
+/// Marks a file of a pull request as viewed, or takes the mark off. `pull`
+/// is the pull request's GraphQL id.
+pub fn set_file_viewed(pull: &str, path: &str, viewed: bool) -> ApiRequest {
+    graphql(
+        if viewed {
+            MARK_VIEWED_MUTATION
+        } else {
+            UNMARK_VIEWED_MUTATION
+        },
+        json!({ "pull": pull, "path": path }),
+    )
+}
+
+const READY_MUTATION: &str = "\
+mutation($pull: ID!) {
+  markPullRequestReadyForReview(input: {pullRequestId: $pull}) { clientMutationId }
+}";
+
+const DRAFT_MUTATION: &str = "\
+mutation($pull: ID!) {
+  convertPullRequestToDraft(input: {pullRequestId: $pull}) { clientMutationId }
+}";
+
+/// Marks a pull request as ready for review, or turns it back into a draft,
+/// which only the GraphQL API can do. `pull` is its GraphQL id.
+pub fn set_pull_draft(pull: &str, draft: bool) -> ApiRequest {
+    graphql(
+        if draft { DRAFT_MUTATION } else { READY_MUTATION },
+        json!({ "pull": pull }),
+    )
 }
 
 /// GitHub's GraphQL query for the branches and tags of a repository whose
@@ -462,6 +586,101 @@ pub fn reply_to_review_comment(
     )
 }
 
+/// The reviews of a pull request, oldest first.
+pub fn pull_reviews(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/pulls/{number}/reviews")))
+}
+
+/// Rewrites a comment on a pull request's diff.
+pub fn update_review_comment(owner: &str, name: &str, id: u64, body: &str) -> ApiRequest {
+    with_body(
+        "PATCH",
+        repo_path(owner, name, &format!("/pulls/comments/{id}")),
+        json!({ "body": body }),
+    )
+}
+
+pub fn delete_review_comment(owner: &str, name: &str, id: u64) -> ApiRequest {
+    delete(repo_path(owner, name, &format!("/pulls/comments/{id}")))
+}
+
+/// Rewrites a comment on the conversation of an issue or pull request.
+pub fn update_issue_comment(owner: &str, name: &str, id: u64, body: &str) -> ApiRequest {
+    with_body(
+        "PATCH",
+        repo_path(owner, name, &format!("/issues/comments/{id}")),
+        json!({ "body": body }),
+    )
+}
+
+pub fn delete_issue_comment(owner: &str, name: &str, id: u64) -> ApiRequest {
+    delete(repo_path(owner, name, &format!("/issues/comments/{id}")))
+}
+
+/// Asks an account to review a pull request, or withdraws the request.
+pub fn set_review_request(
+    owner: &str,
+    name: &str,
+    number: u64,
+    login: &str,
+    requested: bool,
+) -> ApiRequest {
+    with_body(
+        if requested { "POST" } else { "DELETE" },
+        repo_path(
+            owner,
+            name,
+            &format!("/pulls/{number}/requested_reviewers"),
+        ),
+        json!({ "reviewers": [login] }),
+    )
+}
+
+/// The commits of a pull request, oldest first. GitHub lists 250 at most.
+pub fn pull_commits(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/pulls/{number}/commits")))
+}
+
+/// Comments on lines of a pull request's diff. `commit` is the head the diff
+/// was read at.
+pub fn create_review_comment(
+    owner: &str,
+    name: &str,
+    number: u64,
+    commit: &str,
+    comment: &NewReviewComment,
+) -> ApiRequest {
+    let mut body = json!(comment);
+    body["commit_id"] = json!(commit);
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/pulls/{number}/comments")),
+        body,
+    )
+}
+
+/// Submits a review: a verdict, a summary and any line comments, all at once.
+pub fn create_review(
+    owner: &str,
+    name: &str,
+    number: u64,
+    commit: &str,
+    verdict: ReviewVerdict,
+    summary: &str,
+    comments: &[NewReviewComment],
+) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/pulls/{number}/reviews")),
+        json!({
+            "commit_id": commit,
+            "event": verdict.event(),
+            "body": summary,
+            "comments": comments,
+        }),
+    )
+}
+
 /// Every emoji shortcode GitHub knows, each with the address of its picture.
 pub fn emojis() -> ApiRequest {
     get("/emojis".to_string())
@@ -728,6 +947,77 @@ mod tests {
     }
 
     #[test]
+    fn comment_edit_and_delete_requests() {
+        let edit = update_review_comment("o", "r", 5, "New");
+        assert_eq!(line(&edit), "PATCH /repos/o/r/pulls/comments/5");
+        assert_eq!(edit.body, Some(json!({ "body": "New" })));
+        assert_eq!(
+            line(&delete_review_comment("o", "r", 5)),
+            "DELETE /repos/o/r/pulls/comments/5"
+        );
+        assert_eq!(
+            line(&update_issue_comment("o", "r", 6, "New")),
+            "PATCH /repos/o/r/issues/comments/6"
+        );
+        assert_eq!(
+            line(&delete_issue_comment("o", "r", 6)),
+            "DELETE /repos/o/r/issues/comments/6"
+        );
+    }
+
+    #[test]
+    fn viewed_file_requests() {
+        let list = viewed_files("o", "r", 7, Some("c1"));
+        assert_eq!(line(&list), "POST /graphql");
+        assert_eq!(list.body.unwrap()["variables"]["after"], "c1");
+        for (viewed, mutation) in [(true, "  markFileAsViewed"), (false, "  unmarkFileAsViewed")] {
+            let body = set_file_viewed("P1", "a/b.rs", viewed).body.unwrap();
+            assert_eq!(body["variables"]["path"], "a/b.rs");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
+    }
+
+    #[test]
+    fn review_request_requests() {
+        for (requested, method) in [(true, "POST"), (false, "DELETE")] {
+            let request = set_review_request("o", "r", 7, "ana", requested);
+            assert_eq!(
+                line(&request),
+                format!("{method} /repos/o/r/pulls/7/requested_reviewers")
+            );
+            assert_eq!(request.body, Some(json!({ "reviewers": ["ana"] })));
+        }
+    }
+
+    #[test]
+    fn draft_requests() {
+        for (draft, mutation) in [
+            (true, "convertPullRequestToDraft"),
+            (false, "markPullRequestReadyForReview"),
+        ] {
+            let body = set_pull_draft("P1", draft).body.unwrap();
+            assert_eq!(body["variables"]["pull"], "P1");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
+    }
+
+    #[test]
+    fn review_thread_requests() {
+        let list = review_threads("o", "r", 7, None);
+        assert_eq!(line(&list), "POST /graphql");
+        assert_eq!(list.rate_limit_resource, "graphql");
+        let body = list.body.unwrap();
+        assert_eq!(body["variables"]["number"], 7);
+        assert_eq!(body["variables"]["after"], Value::Null);
+
+        for (resolved, mutation) in [(true, "  resolve"), (false, "  unresolve")] {
+            let body = set_thread_resolved("T1", resolved).body.unwrap();
+            assert_eq!(body["variables"]["thread"], "T1");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
+    }
+
+    #[test]
     fn a_request_can_be_asked_for_one_page() {
         // Paging already in the request is replaced, other parameters kept.
         assert_eq!(
@@ -940,6 +1230,68 @@ mod tests {
         assert_eq!(
             line(&decline_org_invitation("mentenaz")),
             "DELETE /user/memberships/orgs/mentenaz"
+        );
+    }
+
+    #[test]
+    fn review_requests() {
+        let mut comment = NewReviewComment {
+            path: "src/lib.rs".into(),
+            line: 9,
+            side: "RIGHT",
+            start_line: None,
+            start_side: None,
+            body: "Why?".into(),
+        };
+        let single = create_review_comment("o", "r", 7, "abc", &comment);
+        assert_eq!(line(&single), "POST /repos/o/r/pulls/7/comments");
+        assert_eq!(
+            single.body,
+            Some(json!({
+                "commit_id": "abc",
+                "path": "src/lib.rs",
+                "line": 9,
+                "side": "RIGHT",
+                "body": "Why?",
+            }))
+        );
+
+        assert_eq!(
+            line(&pull_commits("o", "r", 7)),
+            "GET /repos/o/r/pulls/7/commits"
+        );
+        assert_eq!(
+            line(&pull_reviews("o", "r", 7)),
+            "GET /repos/o/r/pulls/7/reviews"
+        );
+
+        comment.start_line = Some(4);
+        comment.start_side = Some("LEFT");
+        let review = create_review(
+            "o",
+            "r",
+            7,
+            "abc",
+            ReviewVerdict::RequestChanges,
+            "Not yet",
+            &[comment],
+        );
+        assert_eq!(line(&review), "POST /repos/o/r/pulls/7/reviews");
+        assert_eq!(
+            review.body,
+            Some(json!({
+                "commit_id": "abc",
+                "event": "REQUEST_CHANGES",
+                "body": "Not yet",
+                "comments": [{
+                    "path": "src/lib.rs",
+                    "line": 9,
+                    "side": "RIGHT",
+                    "start_line": 4,
+                    "start_side": "LEFT",
+                    "body": "Why?",
+                }],
+            }))
         );
     }
 

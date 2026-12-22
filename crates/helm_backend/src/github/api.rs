@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit,
 };
 
 /// The access token, or the error a request without one would get.
@@ -223,9 +223,258 @@ pub struct RefMatches {
     pub tags: Vec<String>,
 }
 
+/// Whether one review thread of a pull request is resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadState {
+    /// Its GraphQL id, which resolving it takes.
+    pub id: String,
+    /// The id of its first comment, as the REST API numbers it.
+    pub first_comment: Option<u64>,
+    pub resolved: bool,
+    pub resolved_by: Option<String>,
+    pub can_resolve: bool,
+    pub can_unresolve: bool,
+}
+
 #[derive(Deserialize)]
-struct GraphQlAnswer {
-    data: Option<RefSearchData>,
+struct ThreadsData {
+    repository: Option<ThreadsRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadsRepository {
+    pull_request: Option<ThreadsPull>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadsPull {
+    review_threads: ThreadConnection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadConnection {
+    page_info: PageInfo,
+    nodes: Vec<ThreadNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadNode {
+    id: String,
+    is_resolved: bool,
+    viewer_can_resolve: bool,
+    viewer_can_unresolve: bool,
+    resolved_by: Option<ResolvedBy>,
+    comments: ThreadComments,
+}
+
+#[derive(Deserialize)]
+struct ResolvedBy {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct ThreadComments {
+    nodes: Vec<ThreadComment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadComment {
+    /// A 64-bit number, which GraphQL sends as text.
+    full_database_id: Option<String>,
+}
+
+impl From<ThreadNode> for ThreadState {
+    fn from(node: ThreadNode) -> Self {
+        Self {
+            id: node.id,
+            first_comment: node
+                .comments
+                .nodes
+                .into_iter()
+                .next()
+                .and_then(|comment| comment.full_database_id?.parse().ok()),
+            resolved: node.is_resolved,
+            resolved_by: node.resolved_by.map(|by| by.login),
+            can_resolve: node.viewer_can_resolve,
+            can_unresolve: node.viewer_can_unresolve,
+        }
+    }
+}
+
+/// The error a GraphQL answer lists, as the one REST would have given.
+fn graphql_failure(errors: Vec<GraphQlError>, doing: &str) -> Option<GhError> {
+    let error = errors.into_iter().next()?;
+    let message = error.message;
+    Some(match error.kind.as_deref() {
+        Some("NOT_FOUND") => GhError::NotFound { message },
+        Some("FORBIDDEN") => GhError::Forbidden { message },
+        _ => GhError::Other(format!("GitHub could not {doing}: {message}")),
+    })
+}
+
+/// The review threads of a pull request, up to a thousand of them.
+pub async fn gh_list_review_threads(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<ThreadState>, GhError> {
+    let mut threads = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_REVIEW_COMMENT_PAGES {
+        let request = requests::review_threads(owner, repo, number, after.as_deref());
+        let answer: GraphQlAnswer<ThreadsData> = fetch(state, request).await?;
+        if let Some(error) = graphql_failure(answer.errors, "list the review threads") {
+            return Err(error);
+        }
+        let page = answer
+            .data
+            .and_then(|data| data.repository)
+            .and_then(|repository| repository.pull_request)
+            .ok_or_else(|| GhError::NotFound {
+                message: "Not Found".into(),
+            })?
+            .review_threads;
+        threads.extend(page.nodes.into_iter().map(ThreadState::from));
+        if !page.page_info.has_next_page {
+            break;
+        }
+        after = page.page_info.end_cursor;
+    }
+    Ok(threads)
+}
+
+/// Resolves a review thread, or opens it again.
+pub async fn gh_set_thread_resolved(
+    thread: &str,
+    resolved: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_thread_resolved(thread, resolved)).await?;
+    let doing = if resolved {
+        "resolve the thread"
+    } else {
+        "unresolve the thread"
+    };
+    graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
+}
+
+/// Which files of a pull request the signed-in account has viewed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewedFiles {
+    /// The pull request's GraphQL id, which marking a file takes.
+    pub pull_id: String,
+    pub viewed: Vec<String>,
+    /// Viewed once, and changed since.
+    pub changed_since: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FilesData {
+    repository: Option<FilesRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesRepository {
+    pull_request: Option<FilesPull>,
+}
+
+#[derive(Deserialize)]
+struct FilesPull {
+    id: String,
+    files: Option<FileConnection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileConnection {
+    page_info: PageInfo,
+    nodes: Vec<FileNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileNode {
+    path: String,
+    viewer_viewed_state: String,
+}
+
+impl ViewedFiles {
+    fn add(&mut self, files: Vec<FileNode>) {
+        for file in files {
+            match file.viewer_viewed_state.as_str() {
+                "VIEWED" => self.viewed.push(file.path),
+                "DISMISSED" => self.changed_since.push(file.path),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The viewed marks of a pull request, over up to a thousand of its files.
+pub async fn gh_list_viewed_files(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<ViewedFiles, GhError> {
+    let mut viewed = ViewedFiles::default();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_REVIEW_COMMENT_PAGES {
+        let request = requests::viewed_files(owner, repo, number, after.as_deref());
+        let answer: GraphQlAnswer<FilesData> = fetch(state, request).await?;
+        if let Some(error) = graphql_failure(answer.errors, "list the viewed files") {
+            return Err(error);
+        }
+        let pull = answer
+            .data
+            .and_then(|data| data.repository)
+            .and_then(|repository| repository.pull_request)
+            .ok_or_else(|| GhError::NotFound {
+                message: "Not Found".into(),
+            })?;
+        viewed.pull_id = pull.id;
+        let Some(files) = pull.files else {
+            break;
+        };
+        viewed.add(files.nodes);
+        if !files.page_info.has_next_page {
+            break;
+        }
+        after = files.page_info.end_cursor;
+    }
+    Ok(viewed)
+}
+
+/// Marks a file of a pull request as viewed, or takes the mark off.
+pub async fn gh_set_file_viewed(
+    pull: &str,
+    path: &str,
+    viewed: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_file_viewed(pull, path, viewed)).await?;
+    graphql_failure(answer.errors, "mark the file").map_or(Ok(()), Err)
+}
+
+#[derive(Deserialize)]
+struct GraphQlAnswer<T = RefSearchData> {
+    data: Option<T>,
     #[serde(default)]
     errors: Vec<GraphQlError>,
 }
@@ -1268,6 +1517,150 @@ pub async fn gh_reply_to_review_comment(
     .await
 }
 
+/// Posts one comment on a pull request's diff. See
+/// [`requests::create_review_comment`].
+pub async fn gh_create_review_comment(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    commit: &str,
+    comment: &NewReviewComment,
+    state: &GhState,
+) -> Result<ReviewComment, GhError> {
+    fetch(
+        state,
+        requests::create_review_comment(owner, repo, number, commit, comment),
+    )
+    .await
+}
+
+/// The reviews of a pull request, up to a thousand of them.
+pub async fn gh_list_pull_reviews(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<PullReview>, GhError> {
+    let request = requests::pull_reviews(owner, repo, number);
+    let mut reviews = Vec::new();
+    for page in 1..=MAX_REVIEW_COMMENT_PAGES {
+        let answer: Page<PullReview> = fetch_page(state, request.clone(), page, 100).await?;
+        let more = answer.has_next();
+        reviews.extend(answer.items);
+        if !more {
+            break;
+        }
+    }
+    Ok(reviews)
+}
+
+pub async fn gh_update_review_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    body: &str,
+    state: &GhState,
+) -> Result<ReviewComment, GhError> {
+    fetch(state, requests::update_review_comment(owner, repo, id, body)).await
+}
+
+pub async fn gh_delete_review_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::delete_review_comment(owner, repo, id)).await
+}
+
+pub async fn gh_update_issue_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    body: &str,
+    state: &GhState,
+) -> Result<Comment, GhError> {
+    fetch(state, requests::update_issue_comment(owner, repo, id, body)).await
+}
+
+pub async fn gh_delete_issue_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::delete_issue_comment(owner, repo, id)).await
+}
+
+/// Asks `login` to review, or withdraws the request.
+pub async fn gh_set_review_request(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    login: &str,
+    requested: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(
+        state,
+        requests::set_review_request(owner, repo, number, login, requested),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The commits of a pull request, as many as GitHub lists (250).
+pub async fn gh_list_pull_commits(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<PullCommit>, GhError> {
+    let request = requests::pull_commits(owner, repo, number);
+    let mut commits = Vec::new();
+    for page in 1..=3 {
+        let answer: Page<PullCommit> = fetch_page(state, request.clone(), page, 100).await?;
+        let more = answer.has_next();
+        commits.extend(answer.items);
+        if !more {
+            break;
+        }
+    }
+    Ok(commits)
+}
+
+/// Turns a pull request into a draft, or marks it ready for review.
+pub async fn gh_set_pull_draft(pull: &str, draft: bool, state: &GhState) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_pull_draft(pull, draft)).await?;
+    let doing = if draft {
+        "convert it to a draft"
+    } else {
+        "mark it ready for review"
+    };
+    graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
+}
+
+/// Submits a review. See [`requests::create_review`].
+#[allow(clippy::too_many_arguments)]
+pub async fn gh_create_review(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    commit: &str,
+    verdict: ReviewVerdict,
+    summary: &str,
+    comments: &[NewReviewComment],
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(
+        state,
+        requests::create_review(owner, repo, number, commit, verdict, summary, comments),
+    )
+    .await
+    .map(|_| ())
+}
+
 /// Closes, reopens or edits a pull request. See [`requests::update_pull`]
 /// for what `changes` may hold.
 pub async fn gh_update_pull(
@@ -1564,6 +1957,23 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(ref_matches(missing), Err(GhError::NotFound { .. })));
+    }
+
+    #[test]
+    fn a_thread_is_matched_by_its_first_comment() {
+        let node: ThreadNode = serde_json::from_value(json!({
+            "id": "T1",
+            "isResolved": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": true,
+            "resolvedBy": { "login": "ana" },
+            "comments": { "nodes": [{ "fullDatabaseId": "3000000001" }] },
+        }))
+        .unwrap();
+        let thread = ThreadState::from(node);
+        assert_eq!(thread.first_comment, Some(3_000_000_001));
+        assert_eq!(thread.resolved_by.as_deref(), Some("ana"));
+        assert!(thread.resolved && thread.can_unresolve && !thread.can_resolve);
     }
 
     #[test]

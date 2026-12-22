@@ -1,25 +1,161 @@
 //! A thread's card in the review tab, and the reply being written under it.
 
-use gpui::WeakEntity;
-use gpui_component::tab::{Tab, TabBar, TabVariant};
-use helm_backend::github::helm_app_settings_url;
-
-use super::super::review_threads::quote;
+use super::super::review_threads::{lines_label, quote};
+use super::line_comments::{Editor, render_editor};
 use super::*;
+use gpui::WeakEntity;
 
-/// A reply not yet sent. It outlives a Refresh.
-#[derive(Clone)]
-pub(super) struct ReplyDraft {
-    input: Entity<TextareaState>,
-    suggestions: Entity<Suggestions>,
-    preview: bool,
-    sending: bool,
-    error: Option<SharedString>,
-    /// Whether the failure was GitHub not letting this account post.
-    refused: bool,
+/// What the signed-in account may change on a card: its own comments.
+pub(super) struct Own<'a> {
+    pub(super) viewer: &'a str,
+    pub(super) edits: &'a HashMap<u64, Editor>,
+}
+
+/// Where a thread stands, for its card.
+pub(super) struct Resolution {
+    pub(super) state: ThreadState,
+    /// Shown in full although resolved.
+    pub(super) expanded: bool,
+    /// Being resolved or unresolved.
+    pub(super) busy: bool,
 }
 
 impl PullReviewItem {
+    fn start_edit(&mut self, id: u64, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.edits.entry(id).or_insert_with(|| {
+            let editor = Editor::new("Comment… Markdown works here.", window, cx);
+            let body = body.to_string();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value(body, window, cx));
+            editor
+        });
+        editor.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn save_edit(&mut self, id: u64, cx: &mut Context<Self>) {
+        let owner = self.target.owner.clone();
+        let name = self.target.repo_name.clone();
+        let gh_state = self.gh_state.clone();
+        let Some(editor) = self.edits.get_mut(&id) else {
+            return;
+        };
+        let body = editor.text(cx);
+        if body.is_empty() || editor.sending {
+            return;
+        }
+        editor.set_sending(true, cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let saved = on_tokio(async move {
+                gh_update_review_comment(&owner, &name, id, &body, &gh_state).await
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                match saved {
+                    Ok(saved) => {
+                        this.edits.remove(&id);
+                        if let Some(comment) = Arc::make_mut(&mut this.threads)
+                            .iter_mut()
+                            .flat_map(|thread| thread.comments.iter_mut())
+                            .find(|comment| comment.id == id)
+                        {
+                            comment.body = saved.body;
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(editor) = this.edits.get_mut(&id) {
+                            editor.failed(&error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn delete_comment(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Delete this comment?",
+            Some("It is removed from GitHub and cannot be brought back."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        let owner = self.target.owner.clone();
+        let name = self.target.repo_name.clone();
+        let gh_state = self.gh_state.clone();
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            let deleted =
+                on_tokio(
+                    async move { gh_delete_review_comment(&owner, &name, id, &gh_state).await },
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                match deleted {
+                    Ok(()) => {
+                        this.edits.remove(&id);
+                        this.reload_comments(cx);
+                    }
+                    Err(error) => {
+                        this.comment_notice =
+                            Some(format!("Could not delete the comment: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn toggle_expanded(&mut self, thread: u64, cx: &mut Context<Self>) {
+        if !self.expanded.remove(&thread) {
+            self.expanded.insert(thread);
+        }
+        cx.notify();
+    }
+
+    fn set_resolved(&mut self, thread: u64, resolved: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.states.get(&thread).map(|state| state.id.clone()) else {
+            return;
+        };
+        if !self.resolving.insert(thread) {
+            return;
+        }
+        cx.notify();
+        let gh_state = self.gh_state.clone();
+        cx.spawn(async move |this, cx| {
+            let done =
+                on_tokio(async move { gh_set_thread_resolved(&id, resolved, &gh_state).await })
+                    .await;
+            this.update(cx, |this, cx| {
+                this.resolving.remove(&thread);
+                match done {
+                    Ok(()) => {
+                        // Folded away again, whichever it was before.
+                        this.expanded.remove(&thread);
+                        this.reload_comments(cx);
+                    }
+                    Err(error) => {
+                        let doing = if resolved { "resolve" } else { "unresolve" };
+                        this.comment_notice =
+                            Some(format!("Could not {doing} the thread: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     /// Opens the reply box of a thread, adding `quoted` as a quote below
     /// anything already written there.
     fn open_reply(
@@ -29,21 +165,10 @@ impl PullReviewItem {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = self.drafts.entry(thread).or_insert_with(|| {
-            let input = cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(3, 12)
-                    .placeholder("Reply… Markdown works here.")
-            });
-            ReplyDraft {
-                suggestions: cx.new(|cx| Suggestions::new(input.clone(), cx)),
-                input,
-                preview: false,
-                sending: false,
-                error: None,
-                refused: false,
-            }
-        });
+        let draft = self
+            .drafts
+            .entry(thread)
+            .or_insert_with(|| Editor::new("Reply… Markdown works here.", window, cx));
         if draft.sending {
             return;
         }
@@ -66,16 +191,11 @@ impl PullReviewItem {
         let Some(draft) = self.drafts.get_mut(&thread) else {
             return;
         };
-        let body = draft.input.read(cx).value().trim().to_string();
+        let body = draft.text(cx);
         if body.is_empty() || draft.sending {
             return;
         }
-        draft.sending = true;
-        draft.error = None;
-        draft.refused = false;
-        draft
-            .suggestions
-            .update(cx, |suggestions, cx| suggestions.set_disabled(true, cx));
+        draft.set_sending(true, cx);
         cx.notify();
 
         let owner = self.target.owner.clone();
@@ -95,12 +215,7 @@ impl PullReviewItem {
                     }
                     Err(error) => {
                         if let Some(draft) = this.drafts.get_mut(&thread) {
-                            draft.sending = false;
-                            draft
-                                .suggestions
-                                .update(cx, |suggestions, cx| suggestions.set_disabled(false, cx));
-                            draft.refused = error.is_permission();
-                            draft.error = Some(format!("Not sent: {error}").into());
+                            draft.failed(&error, cx);
                         }
                     }
                 }
@@ -138,22 +253,27 @@ impl PullReviewItem {
 /// A thread's comments, oldest first, and the reply to them. `on_its_line`
 /// says whether it is shown under the line it is about, or has to say where
 /// that was.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_thread(
     thread: &ReviewThread,
     on_its_line: bool,
-    draft: Option<&ReplyDraft>,
+    draft: Option<&Editor>,
+    resolution: Option<Resolution>,
+    own: Own,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let theme = cx.theme();
+    let lines = |line: usize| lines_label(thread.start.unwrap_or(line), line);
     let place = match thread.anchor {
         Anchor::File => Some("On the whole file".to_string()),
         Anchor::Outdated { line } => Some(match line {
-            Some(line) => format!("Outdated: was on line {line}"),
+            Some(line) => format!("Outdated: was on {}", lines(line).to_lowercase()),
             None => "Outdated".to_string(),
         }),
-        Anchor::Line { line, .. } if !on_its_line => Some(format!("On line {line}")),
-        Anchor::Line { .. } => None,
+        Anchor::Line { line, .. } if !on_its_line => {
+            Some(format!("On {}", lines(line).to_lowercase()))
+        }
+        Anchor::Line { line, .. } => Some(lines(line)),
     };
     let first = thread.first_comment_id();
     let comments = thread.comments.iter().enumerate().map(|(index, comment)| {
@@ -166,7 +286,23 @@ pub(super) fn render_thread(
         let url = comment.html_url.clone();
         let body = comment.body.clone().unwrap_or_default();
         let quoted = body.clone();
+        let id = comment.id;
+        let mine = !own.viewer.is_empty() && author.eq_ignore_ascii_case(own.viewer);
+        let editing = own.edits.get(&id);
+        let shown = match editing {
+            Some(editor) => render_edit(id, editor, tab, cx).into_any_element(),
+            None => div()
+                .text_sm()
+                .child(TextView::markdown(
+                    ("review-comment", comment.id),
+                    with_emojis(&body),
+                ))
+                .into_any_element(),
+        };
+        let written = body.clone();
+        let (edit, delete) = (tab.clone(), tab.clone());
         let tab = tab.clone();
+        let theme = cx.theme();
         v_flex()
             .gap_1()
             .p_2()
@@ -194,6 +330,31 @@ pub(super) fn render_thread(
                                 }),
                         )
                     })
+                    .when(mine && editing.is_none(), |row| {
+                        row.child(
+                            Button::new(("review-comment-edit", id))
+                                .ghost()
+                                .xsmall()
+                                .label("Edit")
+                                .on_click(move |_, window, cx| {
+                                    edit.update(cx, |tab, cx| {
+                                        tab.start_edit(id, &written, window, cx)
+                                    })
+                                    .log_err();
+                                }),
+                        )
+                        .child(
+                            Button::new(("review-comment-delete", id))
+                                .ghost()
+                                .xsmall()
+                                .label("Delete")
+                                .on_click(move |_, window, cx| {
+                                    delete
+                                        .update(cx, |tab, cx| tab.delete_comment(id, window, cx))
+                                        .log_err();
+                                }),
+                        )
+                    })
                     .child(
                         Button::new(("review-comment-browser", comment.id))
                             .ghost()
@@ -203,19 +364,32 @@ pub(super) fn render_thread(
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             )
-            .child(div().text_sm().child(TextView::markdown(
-                ("review-comment", comment.id),
-                with_emojis(&body),
-            )))
+            .child(shown)
     });
     let comments: Vec<_> = comments.collect();
-    let reply = first.map(|first| {
+    let count = comments.len();
+    // A resolved thread is one line until asked for.
+    let folded = resolution
+        .as_ref()
+        .is_some_and(|resolution| resolution.state.resolved && !resolution.expanded);
+    let resolved = match (first, &resolution) {
+        (Some(first), Some(resolution)) if resolution.state.resolved => {
+            Some(render_resolved(first, resolution, count, tab, cx))
+        }
+        _ => None,
+    };
+    let comments = (!folded).then_some(comments).unwrap_or_default();
+    let reply = first.filter(|_| !folded).map(|first| {
         let url = thread
             .comments
             .first()
             .map(|comment| comment.html_url.clone())
             .unwrap_or_default();
-        render_reply(first, url, draft, tab, cx)
+        let resolve = resolution
+            .as_ref()
+            .filter(|resolution| !resolution.state.resolved && resolution.state.can_resolve)
+            .map(|resolution| resolve_button(first, true, resolution.busy, tab));
+        render_reply(first, url, draft, resolve, tab, cx)
     });
 
     let theme = cx.theme();
@@ -243,10 +417,132 @@ pub(super) fn render_thread(
                             .child(place),
                     )
                 })
+                .children(resolved)
                 .children(comments)
                 .children(reply),
         )
         .into_any_element()
+}
+
+/// A posted comment being rewritten.
+fn render_edit(
+    id: u64,
+    editor: &Editor,
+    tab: &WeakEntity<PullReviewItem>,
+    cx: &mut App,
+) -> gpui::Div {
+    let tabs = tab.clone();
+    let body = render_editor(
+        "review-edit-view",
+        id,
+        editor,
+        move |preview, cx| {
+            tabs.update(cx, |tab, cx| {
+                if let Some(editor) = tab.edits.get_mut(&id) {
+                    editor.preview = preview;
+                    cx.notify();
+                }
+            })
+            .log_err();
+        },
+        cx,
+    );
+    let (cancel, save) = (tab.clone(), tab.clone());
+    v_flex().gap_2().child(body).child(
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new(("review-edit-cancel", id))
+                    .ghost()
+                    .xsmall()
+                    .label("Cancel")
+                    .disabled(editor.sending)
+                    .on_click(move |_, _, cx| {
+                        cancel
+                            .update(cx, |tab, cx| {
+                                tab.edits.remove(&id);
+                                cx.notify();
+                            })
+                            .log_err();
+                    }),
+            )
+            .child(
+                Button::new(("review-edit-save", id))
+                    .primary()
+                    .xsmall()
+                    .label(if editor.sending { "Saving…" } else { "Save" })
+                    .disabled(editor.sending)
+                    .on_click(move |_, _, cx| {
+                        save.update(cx, |tab, cx| tab.save_edit(id, cx)).log_err();
+                    }),
+            ),
+    )
+}
+
+fn resolve_button(
+    thread: u64,
+    resolve: bool,
+    busy: bool,
+    tab: &WeakEntity<PullReviewItem>,
+) -> Button {
+    let tab = tab.clone();
+    Button::new(("review-resolve", thread))
+        .ghost()
+        .xsmall()
+        .label(match (resolve, busy) {
+            (true, false) => "Resolve",
+            (true, true) => "Resolving…",
+            (false, false) => "Unresolve",
+            (false, true) => "Unresolving…",
+        })
+        .disabled(busy)
+        .on_click(move |_, _, cx| {
+            tab.update(cx, |tab, cx| tab.set_resolved(thread, resolve, cx))
+                .log_err();
+        })
+}
+
+/// The line that stands for a resolved thread.
+fn render_resolved(
+    thread: u64,
+    resolution: &Resolution,
+    comments: usize,
+    tab: &WeakEntity<PullReviewItem>,
+    cx: &mut App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let by = resolution.state.resolved_by.as_ref().map_or_else(
+        || "Resolved".to_string(),
+        |login| format!("Resolved by {login}"),
+    );
+    let count = match comments {
+        1 => "1 comment".to_string(),
+        count => format!("{count} comments"),
+    };
+    let show = tab.clone();
+    h_flex()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child(Icon::new(IconName::Check).xsmall())
+        .child(format!("{by} · {count}"))
+        .child(div().flex_1())
+        .child(
+            Button::new(("review-resolved-show", thread))
+                .ghost()
+                .xsmall()
+                .label(if resolution.expanded { "Hide" } else { "Show" })
+                .on_click(move |_, _, cx| {
+                    show.update(cx, |tab, cx| tab.toggle_expanded(thread, cx))
+                        .log_err();
+                }),
+        )
+        .when(resolution.state.can_unresolve, |row| {
+            row.child(resolve_button(thread, false, resolution.busy, tab))
+        })
 }
 
 /// The foot of a thread: a Reply button, or the reply being written. `url` is
@@ -254,7 +550,8 @@ pub(super) fn render_thread(
 fn render_reply(
     thread: u64,
     url: String,
-    draft: Option<&ReplyDraft>,
+    draft: Option<&Editor>,
+    resolve: Option<Button>,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::Div {
@@ -266,113 +563,73 @@ fn render_reply(
         .border_color(theme.border);
     let Some(draft) = draft else {
         let tab = tab.clone();
-        return footer.child(
-            h_flex().child(
-                Button::new(("review-reply", thread))
-                    .outline()
+        let reply = Button::new(("review-reply", thread))
+            .outline()
+            .xsmall()
+            .label("Reply")
+            .on_click(move |_, window, cx| {
+                tab.update(cx, |tab, cx| tab.open_reply(thread, None, window, cx))
+                    .log_err();
+            });
+        return footer.child(h_flex().justify_between().child(reply).children(resolve));
+    };
+
+    let tabs = tab.clone();
+    let body = render_editor(
+        "review-reply-view",
+        thread,
+        draft,
+        move |preview, cx| {
+            tabs.update(cx, |tab, cx| {
+                if let Some(draft) = tab.drafts.get_mut(&thread) {
+                    draft.preview = preview;
+                    cx.notify();
+                }
+            })
+            .log_err();
+        },
+        cx,
+    );
+    let cancel = tab.clone();
+    let send = tab.clone();
+    footer.child(body).child(
+        h_flex()
+            .gap_2()
+            .child(
+                Button::new(("review-reply-attach", thread))
+                    .ghost()
                     .xsmall()
-                    .label("Reply")
-                    .on_click(move |_, window, cx| {
-                        tab.update(cx, |tab, cx| tab.open_reply(thread, None, window, cx))
+                    .icon(IconName::ExternalLink)
+                    .label("Attach in Browser")
+                    .tooltip("Screenshots and videos are added on github.com")
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new(("review-reply-cancel", thread))
+                    .ghost()
+                    .xsmall()
+                    .label("Cancel")
+                    .disabled(draft.sending)
+                    .on_click(move |_, _, cx| {
+                        cancel
+                            .update(cx, |tab, cx| {
+                                tab.drafts.remove(&thread);
+                                cx.notify();
+                            })
+                            .log_err();
+                    }),
+            )
+            .child(
+                Button::new(("review-reply-send", thread))
+                    .primary()
+                    .xsmall()
+                    .label(if draft.sending { "Sending…" } else { "Send" })
+                    .disabled(draft.sending)
+                    .on_click(move |_, _, cx| {
+                        send.update(cx, |tab, cx| tab.send_reply(thread, cx))
                             .log_err();
                     }),
             ),
-        );
-    };
-
-    let body = if draft.preview {
-        let written = draft.input.read(cx).value().to_string();
-        let written = if written.trim().is_empty() {
-            "Nothing to preview.".to_string()
-        } else {
-            written
-        };
-        div()
-            .min_h_16()
-            .text_sm()
-            .child(TextView::markdown(
-                ("review-reply-preview", thread),
-                with_emojis(&written),
-            ))
-            .into_any_element()
-    } else {
-        draft.suggestions.clone().into_any_element()
-    };
-
-    let theme = cx.theme();
-    let tabs = tab.clone();
-    let cancel = tab.clone();
-    let send = tab.clone();
-    footer
-        .child(
-            TabBar::new(("review-reply-view", thread))
-                .with_variant(TabVariant::Underline)
-                .xsmall()
-                .selected_index(usize::from(draft.preview))
-                .child(Tab::new().label("Write"))
-                .child(Tab::new().label("Preview"))
-                .on_click(move |selected: &usize, _, cx| {
-                    let preview = *selected == 1;
-                    tabs.update(cx, |tab, cx| {
-                        if let Some(draft) = tab.drafts.get_mut(&thread) {
-                            draft.preview = preview;
-                            cx.notify();
-                        }
-                    })
-                    .log_err();
-                }),
-        )
-        .child(body)
-        .when_some(draft.error.clone(), |footer, error| {
-            footer.child(div().text_xs().text_color(theme.danger).child(error))
-        })
-        .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Button::new(("review-reply-attach", thread))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ExternalLink)
-                        .label("Attach in Browser")
-                        .tooltip("Screenshots and videos are added on github.com")
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                )
-                .when(draft.refused, |row| {
-                    row.child(
-                        Button::new(("review-reply-access", thread))
-                            .ghost()
-                            .xsmall()
-                            .label("Helm's GitHub Access")
-                            .on_click(|_, _, cx| cx.open_url(&helm_app_settings_url())),
-                    )
-                })
-                .child(div().flex_1())
-                .child(
-                    Button::new(("review-reply-cancel", thread))
-                        .ghost()
-                        .xsmall()
-                        .label("Cancel")
-                        .disabled(draft.sending)
-                        .on_click(move |_, _, cx| {
-                            cancel
-                                .update(cx, |tab, cx| {
-                                    tab.drafts.remove(&thread);
-                                    cx.notify();
-                                })
-                                .log_err();
-                        }),
-                )
-                .child(
-                    Button::new(("review-reply-send", thread))
-                        .primary()
-                        .xsmall()
-                        .label(if draft.sending { "Sending…" } else { "Send" })
-                        .disabled(draft.sending)
-                        .on_click(move |_, _, cx| {
-                            send.update(cx, |tab, cx| tab.send_reply(thread, cx))
-                                .log_err();
-                        }),
-                ),
-        )
+    )
 }

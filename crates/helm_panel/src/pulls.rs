@@ -20,7 +20,7 @@ pub(super) enum MergeGate {
 /// used as it is: Helm does not try to work out branch protection itself.
 pub(super) fn merge_gate(pr: &Pull) -> MergeGate {
     if pr.draft {
-        return MergeGate::Blocked("This is a draft. Mark it ready for review on GitHub first.");
+        return MergeGate::Blocked("This is a draft. Mark it ready for review first.");
     }
     match pr.mergeable_state.as_deref() {
         Some("clean" | "has_hooks") => MergeGate::Ready(None),
@@ -34,7 +34,7 @@ pub(super) fn merge_gate(pr: &Pull) -> MergeGate {
         Some("blocked") => MergeGate::Blocked(
             "Blocked by the branch's rules: a required review or check is missing.",
         ),
-        Some("draft") => MergeGate::Blocked("This is a draft. Mark it ready for review on GitHub first."),
+        Some("draft") => MergeGate::Blocked("This is a draft. Mark it ready for review first."),
         _ if pr.mergeable == Some(false) => MergeGate::Blocked("GitHub says it cannot be merged."),
         _ => MergeGate::Checking,
     }
@@ -95,7 +95,7 @@ pub(super) struct MergePlan {
 }
 
 /// A status badge in the tinted form, which stays readable in every theme.
-fn tinted(label: impl Into<SharedString>, color: gpui::Hsla) -> Pill {
+pub(super) fn tinted(label: impl Into<SharedString>, color: gpui::Hsla) -> Pill {
     Pill::custom(color.opacity(0.2), color, color.opacity(0.3))
         .xsmall()
         .rounded_full()
@@ -126,7 +126,14 @@ impl HelmPanel {
         self.navigate_to(HelmScreen::PrDetail, cx);
         self.reset_comment_box();
         self.pr_checks.clear();
+        self.pr_reviews.clear();
+        self.reviewers = Default::default();
+        self.commits_of_pr = Default::default();
+        self.draft_error = None;
+        self.fetch_pr_commits(number, false, cx);
+        self.pr_reviews_error = None;
         self.load_detail_comments(number, cx);
+        self.fetch_pr_reviews(number, false, cx);
         self.refresh_pr(number, false, cx);
     }
 
@@ -277,6 +284,46 @@ impl HelmPanel {
         );
     }
 
+    /// Marks the open pull request ready for review, or turns it back into a
+    /// draft.
+    pub(super) fn set_pull_draft(&mut self, draft: bool, cx: &mut Context<Self>) {
+        let Some(pr) = self.selected_pr.clone() else {
+            return;
+        };
+        if self.draft_changing {
+            return;
+        }
+        self.draft_changing = true;
+        self.draft_error = None;
+        cx.notify();
+        let gh_state = self.gh_state.clone();
+        let started = gh_state.clone();
+        cx.spawn(async move |this, cx| {
+            let done =
+                on_tokio(async move { gh_set_pull_draft(&pr.node_id, draft, &gh_state).await })
+                    .await;
+            this.update(cx, |this, cx| {
+                this.draft_changing = false;
+                if this.is_current_state(&started) {
+                    match done {
+                        Ok(()) => {
+                            this.refresh_pr(pr.number, false, cx);
+                            this.load_pulls(cx);
+                        }
+                        // Kept on screen: a toast is easy to miss.
+                        Err(error) => {
+                            log::warn!("helm_panel: draft change refused: {error}");
+                            this.draft_error = Some(error.to_string().into());
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     /// Closes the open pull request, or reopens a closed one.
     pub(super) fn set_pull_open(&mut self, number: u64, open: bool, cx: &mut Context<Self>) {
         self.run_action(
@@ -390,8 +437,9 @@ impl HelmPanel {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
+        let login = self.account.clone();
         workspace.update(cx, |workspace, cx| {
-            open_pull_review_tab(target, gh_state, workspace, window, cx);
+            open_pull_review_tab(target, gh_state, login, workspace, window, cx);
         });
     }
 
@@ -617,6 +665,31 @@ impl HelmPanel {
                                 })),
                         ),
                     )
+                    .when(open, |col| {
+                        let draft = pr.draft;
+                        col.child(
+                            h_flex().child(
+                                Button::new("helm-pr-draft")
+                                    .outline()
+                                    .xsmall()
+                                    .label(match (draft, self.draft_changing) {
+                                        (_, true) => "Changing…",
+                                        (true, false) => "Ready for review",
+                                        (false, false) => "Convert to draft",
+                                    })
+                                    .disabled(edit_denied.is_some() || self.draft_changing)
+                                    .when_some(edit_denied, |button, reason| {
+                                        button.tooltip(reason)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_pull_draft(!draft, cx)
+                                    })),
+                            ),
+                        )
+                    })
+                    .when_some(self.draft_error.clone(), |col, error| {
+                        col.child(div().text_xs().text_color(cx.theme().danger).child(error))
+                    })
                     .when(!merged, |col| {
                         col.child(
                             h_flex()
@@ -627,6 +700,7 @@ impl HelmPanel {
                                         Button::new("helm-pr-edit")
                                             .outline()
                                             .xsmall()
+                                            .icon(gpui_component::Icon::empty().path("icons/pencil.svg"))
                                             .label("Edit")
                                             .disabled(edit_denied.is_some())
                                             .when_some(edit_denied, |button, reason| {
@@ -640,6 +714,7 @@ impl HelmPanel {
                                         Button::new("helm-pr-close")
                                             .outline()
                                             .xsmall()
+                                            .icon(IconName::CircleX)
                                             .label("Close")
                                             .disabled(state_denied.is_some())
                                             .when_some(state_denied, |button, reason| {
@@ -653,6 +728,7 @@ impl HelmPanel {
                                         Button::new("helm-pr-merge")
                                             .primary()
                                             .xsmall()
+                                            .icon(gpui_component::Icon::empty().path("icons/pull_request.svg"))
                                             .label("Merge…")
                                             .disabled(
                                                 merge_denied.is_some()
@@ -671,6 +747,7 @@ impl HelmPanel {
                                         Button::new("helm-pr-reopen")
                                             .outline()
                                             .xsmall()
+                                            .icon(IconName::Undo2)
                                             .label("Reopen")
                                             .disabled(state_denied.is_some())
                                             .when_some(state_denied, |button, reason| {
@@ -685,10 +762,13 @@ impl HelmPanel {
                                     Button::new("helm-pr-refresh")
                                         .ghost()
                                         .xsmall()
+                                        .icon(IconName::RefreshCw)
                                         .label("Refresh")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.refresh_pr(number, false, cx);
                                             this.fetch_detail_comments(number, false, cx);
+                                            this.fetch_pr_reviews(number, false, cx);
+                                            this.fetch_pr_commits(number, false, cx);
                                         })),
                                 ),
                         )
@@ -698,6 +778,17 @@ impl HelmPanel {
             .child(Separator::horizontal())
             .child(div().p_3().child(self.render_checks(cx)))
             .child(Separator::horizontal())
+            .when(open, |column| {
+                column
+                    .child(self.render_reviewers(&pr, cx))
+                    .child(Separator::horizontal())
+            })
+            .when_some(self.render_reviews(cx), |column, reviews| {
+                column.child(reviews).child(Separator::horizontal())
+            })
+            .when_some(self.render_pr_commits(cx), |column, commits| {
+                column.child(commits).child(Separator::horizontal())
+            })
             .child(
                 div().p_3().text_sm().child(markdown(with_emojis(
                     pr.body

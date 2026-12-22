@@ -1,10 +1,12 @@
 //! The pull request review tab: the files a pull request changes, shown as one
 //! scrolling diff beside a file list, with the review comments under their
-//! lines. The one thing it writes to GitHub is a reply to a comment.
+//! lines. From it you can reply, comment on lines and submit a review.
 
+pub(crate) mod line_comments;
 mod replies;
+mod viewed;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui_component::{
@@ -17,7 +19,8 @@ use gpui_component::{
 };
 use language::{Language, LanguageRegistry, Rope};
 
-use self::replies::{ReplyDraft, render_thread};
+use self::line_comments::{FinishReview, LineNote, NoteCard, render_note};
+use self::replies::{Own, Resolution, render_thread};
 use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
@@ -46,6 +49,7 @@ struct ChangedFile {
 pub(super) fn open_pull_review_tab(
     target: PullReviewTarget,
     gh_state: Arc<GhState>,
+    login: String,
     workspace: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -58,28 +62,104 @@ pub(super) fn open_pull_review_tab(
     });
     if let Some(existing) = existing {
         workspace.activate_item(&existing, true, true, window, cx);
-        existing.update(cx, |item, cx| item.load(cx));
+        existing.update(cx, |item, cx| {
+            // Opened again from the panel, so with the panel's account.
+            item.offered = None;
+            item.gh_state = gh_state;
+            item.viewer = login;
+            item.load(cx);
+        });
+        dismiss_account_offer(workspace, cx);
         return;
     }
     let languages = workspace.project().read(cx).languages().clone();
-    let tab = cx.new(|cx| PullReviewItem::new(target, gh_state, languages, window, cx));
+    let tab = cx.new(|cx| PullReviewItem::new(target, gh_state, login, languages, window, cx));
     workspace.add_item_to_active_pane(Box::new(tab), None, true, window, cx);
+}
+
+fn dismiss_account_offer(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    workspace.dismiss_toast(&NotificationId::unique::<PullReviewItem>(), cx);
+}
+
+/// Tells the open review tabs that the panel now uses `login`. A tab keeps
+/// the account it was opened with, so its comments do not change author
+/// unnoticed; this offers to switch them.
+pub(super) fn offer_review_account_switch(
+    gh_state: Arc<GhState>,
+    login: String,
+    workspace: &mut Workspace,
+    cx: &mut Context<Workspace>,
+) {
+    let tabs: Vec<_> = workspace.items_of_type::<PullReviewItem>(cx).collect();
+    let mut previous = None;
+    for tab in &tabs {
+        tab.update(cx, |tab, cx| {
+            if tab.viewer.eq_ignore_ascii_case(&login) {
+                // The same account signed in afresh: nothing to ask.
+                tab.offered = None;
+                tab.gh_state = gh_state.clone();
+            } else {
+                tab.offered = Some((gh_state.clone(), login.clone()));
+                previous = Some(tab.viewer.clone());
+            }
+            cx.notify();
+        });
+    }
+    let Some(previous) = previous else {
+        dismiss_account_offer(workspace, cx);
+        return;
+    };
+    let tabs: Vec<_> = tabs.iter().map(|tab| tab.downgrade()).collect();
+    workspace.show_toast(
+        Toast::new(
+            NotificationId::unique::<PullReviewItem>(),
+            format!("Open reviews still use {previous}."),
+        )
+        .on_click(format!("Switch to {login}"), move |_, cx| {
+            for tab in &tabs {
+                tab.update(cx, |tab, cx| tab.use_offered_account(cx)).ok();
+            }
+        }),
+        cx,
+    );
 }
 
 pub(super) struct PullReviewItem {
     target: PullReviewTarget,
     gh_state: Arc<GhState>,
+    /// The panel's account, when it is no longer the one this tab uses.
+    offered: Option<(Arc<GhState>, String)>,
     languages: Arc<LanguageRegistry>,
     diff: Entity<DiffState>,
     files: Vec<ChangedFile>,
     /// The grammar of each changed file that has one, by path.
     grammars: Arc<HashMap<SharedString, Arc<Language>>>,
     threads: Arc<Vec<ReviewThread>>,
+    /// Whether each thread is resolved, by its first comment.
+    states: HashMap<u64, ThreadState>,
+    /// Resolved threads shown in full all the same, and threads being
+    /// resolved or unresolved, by their first comments.
+    expanded: HashSet<u64>,
+    resolving: HashSet<u64>,
     /// Why the comments could not be read, or that some were left out. The
     /// diff is shown either way.
     comment_notice: Option<SharedString>,
     /// Replies being written, by the thread's first comment.
-    drafts: HashMap<u64, ReplyDraft>,
+    drafts: HashMap<u64, Editor>,
+    /// Posted comments being rewritten, by their ids.
+    edits: HashMap<u64, Editor>,
+    /// New comments on lines, being written or held for the review.
+    notes: Vec<LineNote>,
+    next_note: u64,
+    finish: Option<FinishReview>,
+    viewed: ViewedFiles,
+    /// Wraps long lines instead of scrolling sideways.
+    wrap: bool,
+    /// The commit the diff was read at, which new comments are pinned to.
+    head_sha: String,
+    /// Who opened the pull request, and whose account this tab uses.
+    author: String,
+    viewer: String,
     load_state: LoadState,
     error: SharedString,
     filter: Entity<InputState>,
@@ -92,6 +172,7 @@ impl PullReviewItem {
     fn new(
         target: PullReviewTarget,
         gh_state: Arc<GhState>,
+        login: String,
         languages: Arc<LanguageRegistry>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -110,13 +191,26 @@ impl PullReviewItem {
         let mut this = Self {
             target,
             gh_state,
+            offered: None,
             languages,
             diff,
             files: Vec::new(),
             grammars: Arc::default(),
             threads: Arc::default(),
+            states: HashMap::new(),
+            expanded: HashSet::new(),
+            resolving: HashSet::new(),
             comment_notice: None,
             drafts: HashMap::new(),
+            edits: HashMap::new(),
+            notes: Vec::new(),
+            next_note: 0,
+            finish: None,
+            viewed: ViewedFiles::default(),
+            wrap: false,
+            head_sha: String::new(),
+            author: String::new(),
+            viewer: login,
             load_state: LoadState::Idle,
             error: SharedString::default(),
             filter,
@@ -126,6 +220,16 @@ impl PullReviewItem {
         };
         this.load(cx);
         this
+    }
+
+    /// Moves the tab to the panel's account and reads the pull request as it.
+    /// Comments not sent yet stay, and are sent as the new account.
+    fn use_offered_account(&mut self, cx: &mut Context<Self>) {
+        if let Some((gh_state, login)) = self.offered.take() {
+            self.gh_state = gh_state;
+            self.viewer = login;
+            self.load(cx);
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -141,10 +245,14 @@ impl PullReviewItem {
 
         // Replacing the task drops an earlier load that is still running.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let (patch, comments) = on_tokio(async move {
+            let (patch, comments, pull, viewer, states, viewed) = on_tokio(async move {
                 tokio::join!(
                     gh_get_pull_diff(&owner, &name, number, &gh_state),
                     gh_list_review_comments(&owner, &name, number, &gh_state),
+                    gh_get_pull(owner.clone(), name.clone(), number, &gh_state),
+                    gh_get_current_user(&gh_state),
+                    gh_list_review_threads(&owner, &name, number, &gh_state),
+                    gh_list_viewed_files(&owner, &name, number, &gh_state),
                 )
             })
             .await;
@@ -177,7 +285,13 @@ impl PullReviewItem {
                 match parsed {
                     Ok((files, grammars)) => {
                         this.set_comments(comments);
+                        this.set_thread_states(states);
+                        this.set_pull(pull);
+                        if let Ok(viewer) = viewer {
+                            this.viewer = viewer.login;
+                        }
                         this.show(files, grammars, cx);
+                        this.set_viewed(viewed, cx);
                     }
                     Err(error) => {
                         this.load_state = LoadState::Error;
@@ -203,6 +317,56 @@ impl PullReviewItem {
         }
     }
 
+    fn set_thread_states(&mut self, states: Result<Vec<ThreadState>, GhError>) {
+        match states {
+            Ok(states) => {
+                self.states = states
+                    .into_iter()
+                    .filter_map(|state| {
+                        let first = state.first_comment?;
+                        let thread = self.threads.iter().find(|thread| {
+                            thread.comments.iter().any(|comment| comment.id == first)
+                        })?;
+                        Some((thread.first_comment_id()?, state))
+                    })
+                    .collect();
+            }
+            // The comments still show, only without Resolve.
+            Err(error) => {
+                self.states.clear();
+                self.comment_notice = Some(format!("Cannot resolve threads: {error}").into());
+            }
+        }
+    }
+
+    fn set_pull(&mut self, pull: Result<Pull, GhError>) {
+        match pull {
+            Ok(pull) => {
+                if self.held_count() > 0 && self.head_sha != pull.head.sha {
+                    self.comment_notice =
+                        Some("New commits: check the lines of your pending comments".into());
+                }
+                self.head_sha = pull.head.sha;
+                self.author = pull.user.map(|user| user.login).unwrap_or_default();
+            }
+            Err(error) => {
+                self.head_sha = String::new();
+                self.comment_notice = Some(format!("Cannot comment: {error}").into());
+            }
+        }
+    }
+
+    fn count_comments(&mut self) {
+        for file in &mut self.files {
+            file.comments = self
+                .threads
+                .iter()
+                .filter(|thread| thread.path == file.path.as_ref())
+                .map(|thread| thread.comments.len())
+                .sum();
+        }
+    }
+
     fn show(
         &mut self,
         files: Vec<DiffFile>,
@@ -215,14 +379,10 @@ impl PullReviewItem {
                 path: file.path().clone(),
                 additions: file.additions(),
                 deletions: file.deletions(),
-                comments: self
-                    .threads
-                    .iter()
-                    .filter(|thread| thread.path == file.path().as_ref())
-                    .map(|thread| thread.comments.len())
-                    .sum(),
+                comments: 0,
             })
             .collect();
+        self.count_comments();
         self.grammars = Arc::new(grammars);
         self.apply_highlighter(cx);
         // The highlighter is only told a file's "language", so give it the path.
@@ -289,30 +449,80 @@ impl PullReviewItem {
                     _ => DiffAnnotation::file(id, thread.path.clone()),
                 }
             })
+            .chain(self.notes.iter().map(|note| {
+                let id = ("review-note", note.id);
+                let range = &note.range;
+                let position =
+                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                if diff.has_line(&position) {
+                    DiffAnnotation::line(id, position)
+                } else {
+                    DiffAnnotation::file(id, range.path().clone())
+                }
+            }))
             .collect()
     }
 
     fn render_diff(&self, cx: &mut Context<Self>) -> Diff {
         let threads = self.threads.clone();
         let drafts = self.drafts.clone();
+        let states = self.states.clone();
+        let expanded = self.expanded.clone();
+        let resolving = self.resolving.clone();
+        let edits = self.edits.clone();
+        let viewer = self.viewer.clone();
         let this = cx.weak_entity();
         let annotations = self.annotations(cx);
+        let notes: Vec<NoteCard> = self.notes.iter().map(NoteCard::new).collect();
+        let reviewing = self.held_count() > 0;
+        let adds_to = this.clone();
+        let can_comment = !self.head_sha.is_empty();
         Diff::new(&self.diff)
+            .soft_wrap(self.wrap)
+            .render_header_suffix(self.viewed_checkbox_in_header(cx))
             .annotations(annotations)
+            .when(can_comment, |diff| {
+                diff.on_add_annotation(move |range, window, cx| {
+                    let range = range.clone();
+                    adds_to
+                        .update(cx, |tab, cx| tab.add_note(range, window, cx))
+                        .log_err();
+                })
+            })
             .render_annotation(move |annotation, _, cx| {
-                // The index is the one `annotations` gave the thread.
+                // The number is the one `annotations` gave the thread or note.
                 let thread = match annotation.id() {
+                    gpui::ElementId::NamedInteger(name, number) if name == "review-note" => {
+                        return match notes.iter().find(|note| note.id == *number) {
+                            Some(note) => render_note(note, reviewing, &this, cx),
+                            None => div().into_any_element(),
+                        };
+                    }
                     gpui::ElementId::NamedInteger(_, index) => threads.get(*index as usize),
                     _ => None,
                 };
                 match thread {
-                    Some(thread) => render_thread(
-                        thread,
-                        annotation.position().is_some(),
-                        thread.first_comment_id().and_then(|id| drafts.get(&id)),
-                        &this,
-                        cx,
-                    ),
+                    Some(thread) => {
+                        let first = thread.first_comment_id();
+                        render_thread(
+                            thread,
+                            annotation.position().is_some(),
+                            first.and_then(|id| drafts.get(&id)),
+                            first
+                                .and_then(|id| states.get(&id))
+                                .map(|state| Resolution {
+                                    state: state.clone(),
+                                    expanded: first.is_some_and(|id| expanded.contains(&id)),
+                                    busy: first.is_some_and(|id| resolving.contains(&id)),
+                                }),
+                            Own {
+                                viewer: &viewer,
+                                edits: &edits,
+                            },
+                            &this,
+                            cx,
+                        )
+                    }
                     None => div().into_any_element(),
                 }
             })
@@ -412,6 +622,18 @@ impl PullReviewItem {
                     })),
             )
             .child(
+                Button::new("pr-review-wrap")
+                    .ghost()
+                    .xsmall()
+                    .label("Wrap")
+                    .selected(self.wrap)
+                    .tooltip("Wrap long lines")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.wrap = !this.wrap;
+                        cx.notify();
+                    })),
+            )
+            .child(
                 Button::new("pr-review-previous")
                     .ghost()
                     .xsmall()
@@ -431,6 +653,34 @@ impl PullReviewItem {
                         this.diff.update(cx, |diff, cx| diff.next_change(cx));
                     })),
             )
+            .child(match &self.offered {
+                Some((_, login)) => Button::new("pr-review-account")
+                    .outline()
+                    .xsmall()
+                    .label(format!("As {} · Switch to {login}", self.viewer))
+                    .on_click(cx.listener(|this, _, _, cx| this.use_offered_account(cx)))
+                    .into_any_element(),
+                None => div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("As {}", self.viewer))
+                    .into_any_element(),
+            })
+            .when(!self.head_sha.is_empty(), |header| {
+                let held = self.held_count();
+                header.child(
+                    Button::new("pr-review-finish")
+                        .primary()
+                        .xsmall()
+                        .label(match held {
+                            0 => "Finish review".to_string(),
+                            count => format!("Finish review ({count})"),
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_finish(window, cx)),
+                        ),
+                )
+            })
             .child(
                 Button::new("pr-review-refresh")
                     .ghost()
@@ -462,6 +712,12 @@ impl PullReviewItem {
                     Some((directory, name)) => (directory.to_string(), name.to_string()),
                     None => (String::new(), path.to_string()),
                 };
+                let tick = self.viewed_checkbox(("pr-review-file-viewed", index), &path, None, cx);
+                let changed = self
+                    .viewed
+                    .changed_since
+                    .iter()
+                    .any(|changed| changed.as_str() == path.as_ref());
                 h_flex()
                     .id(("pr-review-file", index))
                     .w_full()
@@ -471,6 +727,7 @@ impl PullReviewItem {
                     .text_xs()
                     .cursor_pointer()
                     .hover(|row| row.bg(theme.list_hover))
+                    .children(tick)
                     .child(div().flex_none().child(name))
                     .child(
                         div()
@@ -480,6 +737,9 @@ impl PullReviewItem {
                             .text_color(theme.muted_foreground)
                             .child(directory),
                     )
+                    .when(changed, |row| {
+                        row.child(div().flex_none().text_color(theme.warning).child("Changed"))
+                    })
                     .when(file.comments > 0, |row| {
                         row.child(
                             h_flex()
@@ -518,10 +778,12 @@ impl PullReviewItem {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(match self.files.len() {
-                        1 => "1 file changed".to_string(),
-                        count => format!("{count} files changed"),
-                    }),
+                    .child(
+                        match self.files.len() {
+                            1 => "1 file changed".to_string(),
+                            count => format!("{count} files changed"),
+                        } + &self.viewed_count(),
+                    ),
             )
             .child(
                 div()
@@ -584,6 +846,7 @@ impl Render for PullReviewItem {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
             .child(self.render_header(cx))
+            .children(self.render_finish(cx))
             .child(div().flex_1().min_h_0().child(self.render_body(cx)))
     }
 }
