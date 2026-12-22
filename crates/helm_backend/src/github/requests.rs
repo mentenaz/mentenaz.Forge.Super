@@ -527,6 +527,32 @@ pub fn pull_reviews(owner: &str, name: &str, number: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/pulls/{number}/reviews")))
 }
 
+/// Rewrites a comment on a pull request's diff.
+pub fn update_review_comment(owner: &str, name: &str, id: u64, body: &str) -> ApiRequest {
+    with_body(
+        "PATCH",
+        repo_path(owner, name, &format!("/pulls/comments/{id}")),
+        json!({ "body": body }),
+    )
+}
+
+pub fn delete_review_comment(owner: &str, name: &str, id: u64) -> ApiRequest {
+    delete(repo_path(owner, name, &format!("/pulls/comments/{id}")))
+}
+
+/// Rewrites a comment on the conversation of an issue or pull request.
+pub fn update_issue_comment(owner: &str, name: &str, id: u64, body: &str) -> ApiRequest {
+    with_body(
+        "PATCH",
+        repo_path(owner, name, &format!("/issues/comments/{id}")),
+        json!({ "body": body }),
+    )
+}
+
+pub fn delete_issue_comment(owner: &str, name: &str, id: u64) -> ApiRequest {
+    delete(repo_path(owner, name, &format!("/issues/comments/{id}")))
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -830,6 +856,25 @@ mod tests {
         assert_eq!(body["variables"]["query"], "login \"fix\"");
         assert_eq!(body["variables"]["first"], 50);
         assert!(body["query"].as_str().unwrap().contains("refs/heads/"));
+    }
+
+    #[test]
+    fn comment_edit_and_delete_requests() {
+        let edit = update_review_comment("o", "r", 5, "New");
+        assert_eq!(line(&edit), "PATCH /repos/o/r/pulls/comments/5");
+        assert_eq!(edit.body, Some(json!({ "body": "New" })));
+        assert_eq!(
+            line(&delete_review_comment("o", "r", 5)),
+            "DELETE /repos/o/r/pulls/comments/5"
+        );
+        assert_eq!(
+            line(&update_issue_comment("o", "r", 6, "New")),
+            "PATCH /repos/o/r/issues/comments/6"
+        );
+        assert_eq!(
+            line(&delete_issue_comment("o", "r", 6)),
+            "DELETE /repos/o/r/issues/comments/6"
+        );
     }
 
     #[test]

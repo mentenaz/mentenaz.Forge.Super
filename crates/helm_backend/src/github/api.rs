@@ -1454,6 +1454,44 @@ pub async fn gh_list_pull_reviews(
     Ok(reviews)
 }
 
+pub async fn gh_update_review_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    body: &str,
+    state: &GhState,
+) -> Result<ReviewComment, GhError> {
+    fetch(state, requests::update_review_comment(owner, repo, id, body)).await
+}
+
+pub async fn gh_delete_review_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::delete_review_comment(owner, repo, id)).await
+}
+
+pub async fn gh_update_issue_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    body: &str,
+    state: &GhState,
+) -> Result<Comment, GhError> {
+    fetch(state, requests::update_issue_comment(owner, repo, id, body)).await
+}
+
+pub async fn gh_delete_issue_comment(
+    owner: &str,
+    repo: &str,
+    id: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::delete_issue_comment(owner, repo, id)).await
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(

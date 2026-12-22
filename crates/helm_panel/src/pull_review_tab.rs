@@ -2,7 +2,7 @@
 //! scrolling diff beside a file list, with the review comments under their
 //! lines. From it you can reply, comment on lines and submit a review.
 
-mod line_comments;
+pub(crate) mod line_comments;
 mod replies;
 
 use std::collections::{HashMap, HashSet};
@@ -18,8 +18,8 @@ use gpui_component::{
 };
 use language::{Language, LanguageRegistry, Rope};
 
-use self::line_comments::{Editor, FinishReview, LineNote, NoteCard, render_note};
-use self::replies::{Resolution, render_thread};
+use self::line_comments::{FinishReview, LineNote, NoteCard, render_note};
+use self::replies::{Own, Resolution, render_thread};
 use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
@@ -145,6 +145,8 @@ pub(super) struct PullReviewItem {
     comment_notice: Option<SharedString>,
     /// Replies being written, by the thread's first comment.
     drafts: HashMap<u64, Editor>,
+    /// Posted comments being rewritten, by their ids.
+    edits: HashMap<u64, Editor>,
     /// New comments on lines, being written or held for the review.
     notes: Vec<LineNote>,
     next_note: u64,
@@ -196,6 +198,7 @@ impl PullReviewItem {
             resolving: HashSet::new(),
             comment_notice: None,
             drafts: HashMap::new(),
+            edits: HashMap::new(),
             notes: Vec::new(),
             next_note: 0,
             finish: None,
@@ -311,7 +314,13 @@ impl PullReviewItem {
             Ok(states) => {
                 self.states = states
                     .into_iter()
-                    .filter_map(|state| Some((state.first_comment?, state)))
+                    .filter_map(|state| {
+                        let first = state.first_comment?;
+                        let thread = self.threads.iter().find(|thread| {
+                            thread.comments.iter().any(|comment| comment.id == first)
+                        })?;
+                        Some((thread.first_comment_id()?, state))
+                    })
                     .collect();
             }
             // The comments still show, only without Resolve.
@@ -452,6 +461,8 @@ impl PullReviewItem {
         let states = self.states.clone();
         let expanded = self.expanded.clone();
         let resolving = self.resolving.clone();
+        let edits = self.edits.clone();
+        let viewer = self.viewer.clone();
         let this = cx.weak_entity();
         let annotations = self.annotations(cx);
         let notes: Vec<NoteCard> = self.notes.iter().map(NoteCard::new).collect();
@@ -494,6 +505,10 @@ impl PullReviewItem {
                                     expanded: first.is_some_and(|id| expanded.contains(&id)),
                                     busy: first.is_some_and(|id| resolving.contains(&id)),
                                 }),
+                            Own {
+                                viewer: &viewer,
+                                edits: &edits,
+                            },
                             &this,
                             cx,
                         )

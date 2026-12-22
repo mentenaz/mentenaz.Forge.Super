@@ -5,6 +5,12 @@ use super::line_comments::{Editor, render_editor};
 use super::*;
 use gpui::WeakEntity;
 
+/// What the signed-in account may change on a card: its own comments.
+pub(super) struct Own<'a> {
+    pub(super) viewer: &'a str,
+    pub(super) edits: &'a HashMap<u64, Editor>,
+}
+
 /// Where a thread stands, for its card.
 pub(super) struct Resolution {
     pub(super) state: ThreadState,
@@ -15,6 +21,100 @@ pub(super) struct Resolution {
 }
 
 impl PullReviewItem {
+    fn start_edit(&mut self, id: u64, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.edits.entry(id).or_insert_with(|| {
+            let editor = Editor::new("Comment… Markdown works here.", window, cx);
+            let body = body.to_string();
+            editor
+                .input
+                .update(cx, |input, cx| input.set_value(body, window, cx));
+            editor
+        });
+        editor.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn save_edit(&mut self, id: u64, cx: &mut Context<Self>) {
+        let owner = self.target.owner.clone();
+        let name = self.target.repo_name.clone();
+        let gh_state = self.gh_state.clone();
+        let Some(editor) = self.edits.get_mut(&id) else {
+            return;
+        };
+        let body = editor.text(cx);
+        if body.is_empty() || editor.sending {
+            return;
+        }
+        editor.set_sending(true, cx);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let saved = on_tokio(async move {
+                gh_update_review_comment(&owner, &name, id, &body, &gh_state).await
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                match saved {
+                    Ok(saved) => {
+                        this.edits.remove(&id);
+                        if let Some(comment) = Arc::make_mut(&mut this.threads)
+                            .iter_mut()
+                            .flat_map(|thread| thread.comments.iter_mut())
+                            .find(|comment| comment.id == id)
+                        {
+                            comment.body = saved.body;
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(editor) = this.edits.get_mut(&id) {
+                            editor.failed(&error, cx);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
+    fn delete_comment(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Delete this comment?",
+            Some("It is removed from GitHub and cannot be brought back."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        let owner = self.target.owner.clone();
+        let name = self.target.repo_name.clone();
+        let gh_state = self.gh_state.clone();
+        cx.spawn(async move |this, cx| {
+            if answer.await.ok() != Some(0) {
+                return;
+            }
+            let deleted =
+                on_tokio(
+                    async move { gh_delete_review_comment(&owner, &name, id, &gh_state).await },
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                match deleted {
+                    Ok(()) => {
+                        this.edits.remove(&id);
+                        this.reload_comments(cx);
+                    }
+                    Err(error) => {
+                        this.comment_notice =
+                            Some(format!("Could not delete the comment: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     fn toggle_expanded(&mut self, thread: u64, cx: &mut Context<Self>) {
         if !self.expanded.remove(&thread) {
             self.expanded.insert(thread);
@@ -153,15 +253,16 @@ impl PullReviewItem {
 /// A thread's comments, oldest first, and the reply to them. `on_its_line`
 /// says whether it is shown under the line it is about, or has to say where
 /// that was.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_thread(
     thread: &ReviewThread,
     on_its_line: bool,
     draft: Option<&Editor>,
     resolution: Option<Resolution>,
+    own: Own,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let theme = cx.theme();
     let lines = |line: usize| lines_label(thread.start.unwrap_or(line), line);
     let place = match thread.anchor {
         Anchor::File => Some("On the whole file".to_string()),
@@ -185,7 +286,23 @@ pub(super) fn render_thread(
         let url = comment.html_url.clone();
         let body = comment.body.clone().unwrap_or_default();
         let quoted = body.clone();
+        let id = comment.id;
+        let mine = !own.viewer.is_empty() && author.eq_ignore_ascii_case(own.viewer);
+        let editing = own.edits.get(&id);
+        let shown = match editing {
+            Some(editor) => render_edit(id, editor, tab, cx).into_any_element(),
+            None => div()
+                .text_sm()
+                .child(TextView::markdown(
+                    ("review-comment", comment.id),
+                    with_emojis(&body),
+                ))
+                .into_any_element(),
+        };
+        let written = body.clone();
+        let (edit, delete) = (tab.clone(), tab.clone());
         let tab = tab.clone();
+        let theme = cx.theme();
         v_flex()
             .gap_1()
             .p_2()
@@ -213,6 +330,31 @@ pub(super) fn render_thread(
                                 }),
                         )
                     })
+                    .when(mine && editing.is_none(), |row| {
+                        row.child(
+                            Button::new(("review-comment-edit", id))
+                                .ghost()
+                                .xsmall()
+                                .label("Edit")
+                                .on_click(move |_, window, cx| {
+                                    edit.update(cx, |tab, cx| {
+                                        tab.start_edit(id, &written, window, cx)
+                                    })
+                                    .log_err();
+                                }),
+                        )
+                        .child(
+                            Button::new(("review-comment-delete", id))
+                                .ghost()
+                                .xsmall()
+                                .label("Delete")
+                                .on_click(move |_, window, cx| {
+                                    delete
+                                        .update(cx, |tab, cx| tab.delete_comment(id, window, cx))
+                                        .log_err();
+                                }),
+                        )
+                    })
                     .child(
                         Button::new(("review-comment-browser", comment.id))
                             .ghost()
@@ -222,10 +364,7 @@ pub(super) fn render_thread(
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             )
-            .child(div().text_sm().child(TextView::markdown(
-                ("review-comment", comment.id),
-                with_emojis(&body),
-            )))
+            .child(shown)
     });
     let comments: Vec<_> = comments.collect();
     let count = comments.len();
@@ -283,6 +422,62 @@ pub(super) fn render_thread(
                 .children(reply),
         )
         .into_any_element()
+}
+
+/// A posted comment being rewritten.
+fn render_edit(
+    id: u64,
+    editor: &Editor,
+    tab: &WeakEntity<PullReviewItem>,
+    cx: &mut App,
+) -> gpui::Div {
+    let tabs = tab.clone();
+    let body = render_editor(
+        "review-edit-view",
+        id,
+        editor,
+        move |preview, cx| {
+            tabs.update(cx, |tab, cx| {
+                if let Some(editor) = tab.edits.get_mut(&id) {
+                    editor.preview = preview;
+                    cx.notify();
+                }
+            })
+            .log_err();
+        },
+        cx,
+    );
+    let (cancel, save) = (tab.clone(), tab.clone());
+    v_flex().gap_2().child(body).child(
+        h_flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new(("review-edit-cancel", id))
+                    .ghost()
+                    .xsmall()
+                    .label("Cancel")
+                    .disabled(editor.sending)
+                    .on_click(move |_, _, cx| {
+                        cancel
+                            .update(cx, |tab, cx| {
+                                tab.edits.remove(&id);
+                                cx.notify();
+                            })
+                            .log_err();
+                    }),
+            )
+            .child(
+                Button::new(("review-edit-save", id))
+                    .primary()
+                    .xsmall()
+                    .label(if editor.sending { "Saving…" } else { "Save" })
+                    .disabled(editor.sending)
+                    .on_click(move |_, _, cx| {
+                        save.update(cx, |tab, cx| tab.save_edit(id, cx)).log_err();
+                    }),
+            ),
+    )
 }
 
 fn resolve_button(

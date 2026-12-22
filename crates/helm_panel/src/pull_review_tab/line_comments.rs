@@ -23,18 +23,18 @@ pub(super) struct LineNote {
 
 /// A text box with its Write and Preview tabs, and how sending it went.
 #[derive(Clone)]
-pub(super) struct Editor {
-    pub(super) input: Entity<TextareaState>,
+pub(crate) struct Editor {
+    pub(crate) input: Entity<TextareaState>,
     suggestions: Entity<Suggestions>,
-    pub(super) preview: bool,
-    pub(super) sending: bool,
+    pub(crate) preview: bool,
+    pub(crate) sending: bool,
     error: Option<SharedString>,
     /// Whether the failure was GitHub not letting this account post.
     refused: bool,
 }
 
 impl Editor {
-    pub(super) fn new(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Self {
+    pub(crate) fn new(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 12)
@@ -50,11 +50,11 @@ impl Editor {
         }
     }
 
-    pub(super) fn text(&self, cx: &App) -> String {
+    pub(crate) fn text(&self, cx: &App) -> String {
         self.input.read(cx).value().trim().to_string()
     }
 
-    pub(super) fn set_sending(&mut self, sending: bool, cx: &mut App) {
+    pub(crate) fn set_sending(&mut self, sending: bool, cx: &mut App) {
         self.sending = sending;
         if sending {
             self.error = None;
@@ -64,7 +64,7 @@ impl Editor {
             .update(cx, |suggestions, cx| suggestions.set_disabled(sending, cx));
     }
 
-    pub(super) fn failed(&mut self, error: &GhError, cx: &mut App) {
+    pub(crate) fn failed(&mut self, error: &GhError, cx: &mut App) {
         self.set_sending(false, cx);
         self.refused = error.is_permission();
         self.error = Some(format!("Not sent: {error}").into());
@@ -441,7 +441,7 @@ impl PullReviewItem {
 }
 
 /// The Write and Preview tabs, what they show, and the last error.
-pub(super) fn render_editor(
+pub(crate) fn render_editor(
     name: &'static str,
     id: u64,
     editor: &Editor,

@@ -28,6 +28,7 @@ mod navigation;
 mod orgs;
 mod permissions;
 mod profile;
+mod comment_edits;
 mod pull_review_tab;
 mod pull_reviews;
 mod pulls;
@@ -48,7 +49,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     Action, App, AppContext, AsyncWindowContext, ClipboardItem, Context, DismissEvent, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    PathPromptOptions, PromptLevel, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Task, TaskExt, WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
@@ -90,7 +91,8 @@ use helm_backend::github::{
     gh_add_collaborator, gh_cli_accounts, gh_cli_sign_in, gh_cli_sign_in_canceller, gh_cli_token,
     gh_create_issue_comment, gh_create_pull, gh_create_release, gh_create_repo, gh_create_review,
     gh_create_review_comment, gh_list_pull_reviews, gh_list_review_threads,
-    gh_set_thread_resolved, ThreadState,
+    gh_set_thread_resolved, ThreadState, gh_update_review_comment, gh_delete_review_comment,
+    gh_update_issue_comment, gh_delete_issue_comment,
     gh_decline_org_invitation, gh_decline_repo_invitation, gh_delete_branch, gh_get_current_user,
     gh_get_pull, gh_get_pull_diff, gh_list_review_comments, gh_reply_to_review_comment, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
     gh_get_org_role, gh_get_repo_invitations, gh_get_repos, gh_get_traffic_clones,
@@ -106,6 +108,7 @@ pub use helm_panel_settings::{HelmAccount, HelmAccountSource, HelmPanelSettings}
 use cards::{CardPicture, card_rows, counted, nav_card};
 use helm_ui::*;
 pub use repo_access::RepoAccess;
+use pull_review_tab::line_comments::{Editor, render_editor};
 use pull_review_tab::*;
 use pulls::*;
 use shortcodes::{load_github_emojis, with_emojis};
@@ -417,6 +420,8 @@ pub struct HelmPanel {
     comment_preview: bool,
     /// A comment is on its way, so the button does not send it twice.
     comment_sending: bool,
+    /// The posted comment being rewritten, by its id.
+    comment_edit: Option<(u64, Editor)>,
     /// The box is emptied by the next render, which has the window.
     clear_comment_input: bool,
     /// The background check of the open issue or pull request, with the number
@@ -614,6 +619,7 @@ impl HelmPanel {
                 comment_input,
                 comment_preview: false,
                 comment_sending: false,
+                comment_edit: None,
                 clear_comment_input: false,
                 detail_poll: None,
                 pr_checks: Vec::new(),
