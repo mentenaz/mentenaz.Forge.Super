@@ -860,6 +860,36 @@ pub struct PullReview {
     pub html_url: String,
 }
 
+/// A commit of a pull request, from
+/// `/repos/{owner}/{repo}/pulls/{number}/commits`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PullCommit {
+    pub sha: String,
+    #[serde(default)]
+    pub html_url: String,
+    pub commit: GitCommitInfo,
+    /// The GitHub account, when GitHub can tell which one wrote it.
+    #[serde(default)]
+    pub author: Option<GhListUser>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GitCommitInfo {
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub author: Option<GitSignature>,
+}
+
+/// Who Git says wrote a commit, and when.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GitSignature {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub date: String,
+}
+
 /// One downloadable file attached to a release.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReleaseAsset {

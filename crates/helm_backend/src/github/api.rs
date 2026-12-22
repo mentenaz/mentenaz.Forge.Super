@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1607,6 +1607,26 @@ pub async fn gh_set_review_request(
     )
     .await
     .map(|_| ())
+}
+
+/// The commits of a pull request, as many as GitHub lists (250).
+pub async fn gh_list_pull_commits(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<PullCommit>, GhError> {
+    let request = requests::pull_commits(owner, repo, number);
+    let mut commits = Vec::new();
+    for page in 1..=3 {
+        let answer: Page<PullCommit> = fetch_page(state, request.clone(), page, 100).await?;
+        let more = answer.has_next();
+        commits.extend(answer.items);
+        if !more {
+            break;
+        }
+    }
+    Ok(commits)
 }
 
 /// Submits a review. See [`requests::create_review`].

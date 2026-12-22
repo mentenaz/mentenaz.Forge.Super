@@ -617,6 +617,11 @@ pub fn set_review_request(
     )
 }
 
+/// The commits of a pull request, oldest first. GitHub lists 250 at most.
+pub fn pull_commits(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/pulls/{number}/commits")))
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -1220,6 +1225,10 @@ mod tests {
             }))
         );
 
+        assert_eq!(
+            line(&pull_commits("o", "r", 7)),
+            "GET /repos/o/r/pulls/7/commits"
+        );
         assert_eq!(
             line(&pull_reviews("o", "r", 7)),
             "GET /repos/o/r/pulls/7/reviews"

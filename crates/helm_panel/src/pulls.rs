@@ -128,6 +128,8 @@ impl HelmPanel {
         self.pr_checks.clear();
         self.pr_reviews.clear();
         self.reviewers = Default::default();
+        self.commits_of_pr = Default::default();
+        self.fetch_pr_commits(number, false, cx);
         self.pr_reviews_error = None;
         self.load_detail_comments(number, cx);
         self.fetch_pr_reviews(number, false, cx);
@@ -695,6 +697,7 @@ impl HelmPanel {
                                             this.refresh_pr(number, false, cx);
                                             this.fetch_detail_comments(number, false, cx);
                                             this.fetch_pr_reviews(number, false, cx);
+                                            this.fetch_pr_commits(number, false, cx);
                                         })),
                                 ),
                         )
@@ -711,6 +714,9 @@ impl HelmPanel {
             })
             .when_some(self.render_reviews(cx), |column, reviews| {
                 column.child(reviews).child(Separator::horizontal())
+            })
+            .when_some(self.render_pr_commits(cx), |column, commits| {
+                column.child(commits).child(Separator::horizontal())
             })
             .child(
                 div().p_3().text_sm().child(markdown(with_emojis(
