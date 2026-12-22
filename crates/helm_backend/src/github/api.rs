@@ -1651,6 +1651,19 @@ pub async fn gh_rerun_failed_jobs(
     perform(state, requests::rerun_failed_jobs(owner, repo, run)).await
 }
 
+/// Brings a pull request's branch up to date with its base.
+pub async fn gh_update_pull_branch(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    head: &str,
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
+        .await
+        .map(|_| ())
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(

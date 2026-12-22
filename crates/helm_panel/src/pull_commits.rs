@@ -24,6 +24,8 @@ impl HelmPanel {
     /// Asks GitHub for the commits of pull request `number`. `quiet` is for
     /// the background check: a failure then leaves the screen as it is.
     pub(super) fn fetch_pr_commits(&mut self, number: u64, quiet: bool, cx: &mut Context<Self>) {
+        // New commits are what changes how far behind the branch is.
+        self.fetch_pr_behind(number, cx);
         let Some(repo) = self.selected_repo.clone() else {
             return;
         };

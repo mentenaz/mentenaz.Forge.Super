@@ -128,6 +128,7 @@ impl HelmPanel {
         self.pr_checks.clear();
         self.check_rerun = Default::default();
         self.checkout = Default::default();
+        self.branch_update = Default::default();
         self.pr_reviews.clear();
         self.reviewers = Default::default();
         self.commits_of_pr = Default::default();
@@ -668,6 +669,7 @@ impl HelmPanel {
                         ),
                     )
                     .child(self.render_checkout(cx))
+                    .when(open, |col| col.children(self.render_branch_update(cx)))
                     .when(open, |col| {
                         let draft = pr.draft;
                         col.child(

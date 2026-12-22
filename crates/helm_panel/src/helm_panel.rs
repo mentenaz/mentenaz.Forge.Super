@@ -34,6 +34,7 @@ mod pull_checks;
 mod pull_commits;
 mod pull_review_tab;
 mod pull_reviewers;
+mod pull_update;
 mod pull_reviews;
 mod pulls;
 mod review_threads;
@@ -98,7 +99,7 @@ use helm_backend::github::{
     gh_set_thread_resolved, ThreadState, gh_update_review_comment, gh_delete_review_comment,
     gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles, gh_list_viewed_files,
     gh_set_file_viewed, gh_set_review_request, gh_get_collaborators,
-    gh_list_pull_commits, gh_set_pull_draft, gh_rerun_failed_jobs, PullCommit,
+    gh_list_pull_commits, gh_set_pull_draft, gh_rerun_failed_jobs, PullCommit, gh_update_pull_branch, fetch_compare,
     gh_decline_org_invitation, gh_decline_repo_invitation, gh_delete_branch, gh_get_current_user,
     gh_get_pull, gh_get_pull_diff, gh_list_review_comments, gh_reply_to_review_comment, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
     gh_get_org_role, gh_get_repo_invitations, gh_get_repos, gh_get_traffic_clones,
@@ -438,6 +439,7 @@ pub struct HelmPanel {
     pr_checks_state: LoadState,
     check_rerun: pull_checks::CheckRerun,
     checkout: pull_checkout::Checkout,
+    branch_update: pull_update::BranchUpdate,
     pr_reviews: Vec<PullReview>,
     reviewers: pull_reviewers::ReviewerRequests,
     commits_of_pr: pull_commits::PullCommits,
@@ -640,6 +642,7 @@ impl HelmPanel {
                 pr_checks_state: LoadState::Idle,
                 check_rerun: Default::default(),
                 checkout: Default::default(),
+                branch_update: Default::default(),
                 pr_reviews: Vec::new(),
                 reviewers: Default::default(),
                 commits_of_pr: Default::default(),

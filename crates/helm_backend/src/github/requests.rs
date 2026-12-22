@@ -653,6 +653,16 @@ pub fn rerun_failed_jobs(owner: &str, name: &str, run: u64) -> ApiRequest {
     }
 }
 
+/// Merges the base branch into a pull request's branch. GitHub refuses if the
+/// branch has moved on from `head`.
+pub fn update_pull_branch(owner: &str, name: &str, number: u64, head: &str) -> ApiRequest {
+    with_body(
+        "PUT",
+        repo_path(owner, name, &format!("/pulls/{number}/update-branch")),
+        json!({ "expected_head_sha": head }),
+    )
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -1019,6 +1029,13 @@ mod tests {
             line(&rerun_failed_jobs("o", "r", 9)),
             "POST /repos/o/r/actions/runs/9/rerun-failed-jobs"
         );
+    }
+
+    #[test]
+    fn update_branch_request() {
+        let request = update_pull_branch("o", "r", 7, "abc");
+        assert_eq!(line(&request), "PUT /repos/o/r/pulls/7/update-branch");
+        assert_eq!(request.body, Some(json!({ "expected_head_sha": "abc" })));
     }
 
     #[test]
