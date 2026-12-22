@@ -140,6 +140,20 @@ impl HelmPanel {
         self.set_screen(HelmScreen::Auth, cx);
     }
 
+    /// Offers to move open review tabs to the account just signed in.
+    pub(super) fn offer_review_account(&self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let gh_state = self.gh_state.clone();
+        let login = self.account.clone();
+        cx.defer(move |cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    offer_review_account_switch(gh_state, login, workspace, cx)
+                })
+                .ok();
+        });
+    }
+
     /// Clears the token from the current `GhState`, which workspace tabs
     /// opened from this panel share. For when that token was deleted.
     pub(super) fn drop_current_token(&self, cx: &mut Context<Self>) {

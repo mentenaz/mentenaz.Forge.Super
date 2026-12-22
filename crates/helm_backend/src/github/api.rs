@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1283,6 +1283,26 @@ pub async fn gh_create_review_comment(
         requests::create_review_comment(owner, repo, number, commit, comment),
     )
     .await
+}
+
+/// The reviews of a pull request, up to a thousand of them.
+pub async fn gh_list_pull_reviews(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<PullReview>, GhError> {
+    let request = requests::pull_reviews(owner, repo, number);
+    let mut reviews = Vec::new();
+    for page in 1..=MAX_REVIEW_COMMENT_PAGES {
+        let answer: Page<PullReview> = fetch_page(state, request.clone(), page, 100).await?;
+        let more = answer.has_next();
+        reviews.extend(answer.items);
+        if !more {
+            break;
+        }
+    }
+    Ok(reviews)
 }
 
 /// Submits a review. See [`requests::create_review`].

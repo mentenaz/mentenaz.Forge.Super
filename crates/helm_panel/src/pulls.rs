@@ -95,7 +95,7 @@ pub(super) struct MergePlan {
 }
 
 /// A status badge in the tinted form, which stays readable in every theme.
-fn tinted(label: impl Into<SharedString>, color: gpui::Hsla) -> Pill {
+pub(super) fn tinted(label: impl Into<SharedString>, color: gpui::Hsla) -> Pill {
     Pill::custom(color.opacity(0.2), color, color.opacity(0.3))
         .xsmall()
         .rounded_full()
@@ -126,7 +126,10 @@ impl HelmPanel {
         self.navigate_to(HelmScreen::PrDetail, cx);
         self.reset_comment_box();
         self.pr_checks.clear();
+        self.pr_reviews.clear();
+        self.pr_reviews_error = None;
         self.load_detail_comments(number, cx);
+        self.fetch_pr_reviews(number, false, cx);
         self.refresh_pr(number, false, cx);
     }
 
@@ -390,8 +393,9 @@ impl HelmPanel {
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
+        let login = self.account.clone();
         workspace.update(cx, |workspace, cx| {
-            open_pull_review_tab(target, gh_state, workspace, window, cx);
+            open_pull_review_tab(target, gh_state, login, workspace, window, cx);
         });
     }
 
@@ -689,6 +693,7 @@ impl HelmPanel {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.refresh_pr(number, false, cx);
                                             this.fetch_detail_comments(number, false, cx);
+                                            this.fetch_pr_reviews(number, false, cx);
                                         })),
                                 ),
                         )
@@ -698,6 +703,9 @@ impl HelmPanel {
             .child(Separator::horizontal())
             .child(div().p_3().child(self.render_checks(cx)))
             .child(Separator::horizontal())
+            .when_some(self.render_reviews(cx), |column, reviews| {
+                column.child(reviews).child(Separator::horizontal())
+            })
             .child(
                 div().p_3().text_sm().child(markdown(with_emojis(
                     pr.body

@@ -29,6 +29,7 @@ mod orgs;
 mod permissions;
 mod profile;
 mod pull_review_tab;
+mod pull_reviews;
 mod pulls;
 mod review_threads;
 mod shortcodes;
@@ -83,12 +84,12 @@ use helm_backend::github::{
     Branch, CheckRun, CloneCanceller, CloneEvent, CloneFailure, Collaborator, Comment,
     CommitSummary, Deployment, DeviceFlow, ErrorLink, GhCliAccount, GhCliSignInCanceller, GhCliSignInFailure,
     GhError, GhState, GitHubUser, GitHubUserDetail, HELM_OAUTH_CLIENT_ID, HELM_OAUTH_SCOPES, Issue,
-    OrgDetail, OrgInvitation, OrgMember, Package, PackageVersion, Page, PollOutcome, Pull, Release, ReviewComment, NewReviewComment, ReviewVerdict,
+    OrgDetail, OrgInvitation, OrgMember, Package, PackageVersion, Page, PollOutcome, Pull, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview,
     Repo, RepoInvitation, RepoTraffic, Tag, WorkflowJob, WorkflowRun, clone_canceller, clone_repo,
     fetch_page, fetch_page_under, gh_accept_org_invitation, gh_accept_repo_invitation,
     gh_add_collaborator, gh_cli_accounts, gh_cli_sign_in, gh_cli_sign_in_canceller, gh_cli_token,
     gh_create_issue_comment, gh_create_pull, gh_create_release, gh_create_repo, gh_create_review,
-    gh_create_review_comment,
+    gh_create_review_comment, gh_list_pull_reviews,
     gh_decline_org_invitation, gh_decline_repo_invitation, gh_delete_branch, gh_get_current_user,
     gh_get_pull, gh_get_pull_diff, gh_list_review_comments, gh_reply_to_review_comment, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
     gh_get_org_role, gh_get_repo_invitations, gh_get_repos, gh_get_traffic_clones,
@@ -423,6 +424,8 @@ pub struct HelmPanel {
     /// The open pull request's checks, loaded by [`Self::refresh_pr`].
     pr_checks: Vec<CheckRun>,
     pr_checks_state: LoadState,
+    pr_reviews: Vec<PullReview>,
+    pr_reviews_error: Option<SharedString>,
     releases: Section<Release>,
     releases_list: ListView,
     packages: Section<Package>,
@@ -614,6 +617,8 @@ impl HelmPanel {
                 detail_poll: None,
                 pr_checks: Vec::new(),
                 pr_checks_state: LoadState::Idle,
+                pr_reviews: Vec::new(),
+                pr_reviews_error: None,
                 releases: Section::default(),
                 releases_list: lists::releases_list(window, cx),
                 packages: Section::default(),

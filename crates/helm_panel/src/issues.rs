@@ -264,6 +264,7 @@ impl HelmPanel {
                         this.fetch_detail_comments(number, true, cx);
                         if this.screen == HelmScreen::PrDetail {
                             this.refresh_pr(number, true, cx);
+                            this.fetch_pr_reviews(number, true, cx);
                         }
                         true
                     })

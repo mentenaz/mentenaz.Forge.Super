@@ -464,6 +464,11 @@ pub fn reply_to_review_comment(
     )
 }
 
+/// The reviews of a pull request, oldest first.
+pub fn pull_reviews(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/pulls/{number}/reviews")))
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -1006,6 +1011,11 @@ mod tests {
                 "side": "RIGHT",
                 "body": "Why?",
             }))
+        );
+
+        assert_eq!(
+            line(&pull_reviews("o", "r", 7)),
+            "GET /repos/o/r/pulls/7/reviews"
         );
 
         comment.start_line = Some(4);

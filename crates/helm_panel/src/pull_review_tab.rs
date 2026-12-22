@@ -48,6 +48,7 @@ struct ChangedFile {
 pub(super) fn open_pull_review_tab(
     target: PullReviewTarget,
     gh_state: Arc<GhState>,
+    login: String,
     workspace: &mut Workspace,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -60,17 +61,73 @@ pub(super) fn open_pull_review_tab(
     });
     if let Some(existing) = existing {
         workspace.activate_item(&existing, true, true, window, cx);
-        existing.update(cx, |item, cx| item.load(cx));
+        existing.update(cx, |item, cx| {
+            // Opened again from the panel, so with the panel's account.
+            item.offered = None;
+            item.gh_state = gh_state;
+            item.viewer = login;
+            item.load(cx);
+        });
+        dismiss_account_offer(workspace, cx);
         return;
     }
     let languages = workspace.project().read(cx).languages().clone();
-    let tab = cx.new(|cx| PullReviewItem::new(target, gh_state, languages, window, cx));
+    let tab = cx.new(|cx| PullReviewItem::new(target, gh_state, login, languages, window, cx));
     workspace.add_item_to_active_pane(Box::new(tab), None, true, window, cx);
+}
+
+fn dismiss_account_offer(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+    workspace.dismiss_toast(&NotificationId::unique::<PullReviewItem>(), cx);
+}
+
+/// Tells the open review tabs that the panel now uses `login`. A tab keeps
+/// the account it was opened with, so its comments do not change author
+/// unnoticed; this offers to switch them.
+pub(super) fn offer_review_account_switch(
+    gh_state: Arc<GhState>,
+    login: String,
+    workspace: &mut Workspace,
+    cx: &mut Context<Workspace>,
+) {
+    let tabs: Vec<_> = workspace.items_of_type::<PullReviewItem>(cx).collect();
+    let mut previous = None;
+    for tab in &tabs {
+        tab.update(cx, |tab, cx| {
+            if tab.viewer.eq_ignore_ascii_case(&login) {
+                // The same account signed in afresh: nothing to ask.
+                tab.offered = None;
+                tab.gh_state = gh_state.clone();
+            } else {
+                tab.offered = Some((gh_state.clone(), login.clone()));
+                previous = Some(tab.viewer.clone());
+            }
+            cx.notify();
+        });
+    }
+    let Some(previous) = previous else {
+        dismiss_account_offer(workspace, cx);
+        return;
+    };
+    let tabs: Vec<_> = tabs.iter().map(|tab| tab.downgrade()).collect();
+    workspace.show_toast(
+        Toast::new(
+            NotificationId::unique::<PullReviewItem>(),
+            format!("Open reviews still use {previous}."),
+        )
+        .on_click(format!("Switch to {login}"), move |_, cx| {
+            for tab in &tabs {
+                tab.update(cx, |tab, cx| tab.use_offered_account(cx)).ok();
+            }
+        }),
+        cx,
+    );
 }
 
 pub(super) struct PullReviewItem {
     target: PullReviewTarget,
     gh_state: Arc<GhState>,
+    /// The panel's account, when it is no longer the one this tab uses.
+    offered: Option<(Arc<GhState>, String)>,
     languages: Arc<LanguageRegistry>,
     diff: Entity<DiffState>,
     files: Vec<ChangedFile>,
@@ -88,7 +145,7 @@ pub(super) struct PullReviewItem {
     finish: Option<FinishReview>,
     /// The commit the diff was read at, which new comments are pinned to.
     head_sha: String,
-    /// Who opened the pull request, and who is signed in.
+    /// Who opened the pull request, and whose account this tab uses.
     author: String,
     viewer: String,
     load_state: LoadState,
@@ -103,6 +160,7 @@ impl PullReviewItem {
     fn new(
         target: PullReviewTarget,
         gh_state: Arc<GhState>,
+        login: String,
         languages: Arc<LanguageRegistry>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -121,6 +179,7 @@ impl PullReviewItem {
         let mut this = Self {
             target,
             gh_state,
+            offered: None,
             languages,
             diff,
             files: Vec::new(),
@@ -133,7 +192,7 @@ impl PullReviewItem {
             finish: None,
             head_sha: String::new(),
             author: String::new(),
-            viewer: String::new(),
+            viewer: login,
             load_state: LoadState::Idle,
             error: SharedString::default(),
             filter,
@@ -143,6 +202,16 @@ impl PullReviewItem {
         };
         this.load(cx);
         this
+    }
+
+    /// Moves the tab to the panel's account and reads the pull request as it.
+    /// Comments not sent yet stay, and are sent as the new account.
+    fn use_offered_account(&mut self, cx: &mut Context<Self>) {
+        if let Some((gh_state, login)) = self.offered.take() {
+            self.gh_state = gh_state;
+            self.viewer = login;
+            self.load(cx);
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -507,6 +576,19 @@ impl PullReviewItem {
                         this.diff.update(cx, |diff, cx| diff.next_change(cx));
                     })),
             )
+            .child(match &self.offered {
+                Some((_, login)) => Button::new("pr-review-account")
+                    .outline()
+                    .xsmall()
+                    .label(format!("As {} · Switch to {login}", self.viewer))
+                    .on_click(cx.listener(|this, _, _, cx| this.use_offered_account(cx)))
+                    .into_any_element(),
+                None => div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("As {}", self.viewer))
+                    .into_any_element(),
+            })
             .when(!self.head_sha.is_empty(), |header| {
                 let held = self.held_count();
                 header.child(

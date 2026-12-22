@@ -837,6 +837,25 @@ impl ReviewVerdict {
     }
 }
 
+/// A submitted review, or the caller's own unsubmitted one, from
+/// `/repos/{owner}/{repo}/pulls/{number}/reviews`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PullReview {
+    pub id: u64,
+    #[serde(default)]
+    pub user: Option<GhListUser>,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED` or `PENDING`.
+    #[serde(default)]
+    pub state: String,
+    /// Missing while pending.
+    #[serde(default)]
+    pub submitted_at: Option<String>,
+    #[serde(default)]
+    pub html_url: String,
+}
+
 /// One downloadable file attached to a release.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReleaseAsset {
