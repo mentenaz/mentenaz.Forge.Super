@@ -68,7 +68,7 @@ pub use types::{
     CommitDetail, CommitFile, CommitSummary, CompareFile, CompareResult, Deployment,
     FileClassification, GhState, GitHubUser, GitHubUserDetail, Issue, MAX_CONCURRENT_REQUESTS,
     MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TEXT_BYTES, MergeResult, OrgDetail, OrgInvitation, OrgMember, Package,
-    PackageVersion, Pull, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
+    PackageVersion, Pull, PullRef, PullRefRepo, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
     RepoPermissions, RepoRef, RepoTraffic, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchCodeMatchFragment, SearchRepoResult, Tag, TreeEntry, TreeEntryKind, TreeLoadResult,
     TreeNode, WorkflowJob, WorkflowRun, build_tree, classify_file, classify_ref_movement,

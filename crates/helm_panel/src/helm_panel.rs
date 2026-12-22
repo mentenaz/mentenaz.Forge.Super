@@ -29,6 +29,7 @@ mod orgs;
 mod permissions;
 mod profile;
 mod comment_edits;
+mod pull_checkout;
 mod pull_checks;
 mod pull_commits;
 mod pull_review_tab;
@@ -436,6 +437,7 @@ pub struct HelmPanel {
     pr_checks: Vec<CheckRun>,
     pr_checks_state: LoadState,
     check_rerun: pull_checks::CheckRerun,
+    checkout: pull_checkout::Checkout,
     pr_reviews: Vec<PullReview>,
     reviewers: pull_reviewers::ReviewerRequests,
     commits_of_pr: pull_commits::PullCommits,
@@ -637,6 +639,7 @@ impl HelmPanel {
                 pr_checks: Vec::new(),
                 pr_checks_state: LoadState::Idle,
                 check_rerun: Default::default(),
+                checkout: Default::default(),
                 pr_reviews: Vec::new(),
                 reviewers: Default::default(),
                 commits_of_pr: Default::default(),

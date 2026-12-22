@@ -714,7 +714,7 @@ venv/
 ";
 
 /// Runs `git <args>` in `cwd` with no environment config of its own.
-async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
+pub(super) async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
     run_git(args, cwd, Vec::new()).await
 }
 
@@ -723,7 +723,7 @@ async fn git(args: &[&str], cwd: &Path) -> Result<(), String> {
 /// helper is turned off, so neither `gh`'s active account nor Git Credential
 /// Manager is asked, and no sign-in window or prompt can appear: without a
 /// token the step fails with git's own message instead.
-async fn git_as_account(args: &[&str], cwd: &Path, token: Option<&str>) -> Result<(), String> {
+pub(super) async fn git_as_account(args: &[&str], cwd: &Path, token: Option<&str>) -> Result<(), String> {
     // An empty value clears the helpers configured so far.
     let mut config = vec![("credential.helper".to_string(), String::new())];
     config.extend(token.map(git_auth_config).unwrap_or_default());

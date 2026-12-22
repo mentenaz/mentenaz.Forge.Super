@@ -669,6 +669,15 @@ pub struct PullRef {
     pub r#ref: String,
     #[serde(default)]
     pub sha: String,
+    /// The repository the branch is in; `None` once a fork is deleted.
+    #[serde(default)]
+    pub repo: Option<PullRefRepo>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PullRefRepo {
+    #[serde(default)]
+    pub full_name: String,
 }
 
 /// One item from `/repos/{owner}/{repo}/pulls`.
