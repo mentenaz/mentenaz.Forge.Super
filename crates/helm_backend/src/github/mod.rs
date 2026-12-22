@@ -45,7 +45,7 @@ pub use api::{
     gh_search_refs, gh_update_repo, gh_update_topics, gh_update_user, RefMatches, ThreadState,
     gh_list_review_threads, gh_set_thread_resolved, gh_update_review_comment,
     gh_delete_review_comment, gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles,
-    gh_list_viewed_files, gh_set_file_viewed,
+    gh_list_viewed_files, gh_set_file_viewed, gh_set_review_request,
 };
 pub use cache::{CachedResponse, MAX_CACHED_RESPONSES, RateLimit, ResponseCache};
 pub use clone::{

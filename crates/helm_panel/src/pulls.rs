@@ -127,6 +127,7 @@ impl HelmPanel {
         self.reset_comment_box();
         self.pr_checks.clear();
         self.pr_reviews.clear();
+        self.reviewers = Default::default();
         self.pr_reviews_error = None;
         self.load_detail_comments(number, cx);
         self.fetch_pr_reviews(number, false, cx);
@@ -703,6 +704,11 @@ impl HelmPanel {
             .child(Separator::horizontal())
             .child(div().p_3().child(self.render_checks(cx)))
             .child(Separator::horizontal())
+            .when(open, |column| {
+                column
+                    .child(self.render_reviewers(&pr, cx))
+                    .child(Separator::horizontal())
+            })
             .when_some(self.render_reviews(cx), |column, reviews| {
                 column.child(reviews).child(Separator::horizontal())
             })

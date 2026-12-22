@@ -1592,6 +1592,23 @@ pub async fn gh_delete_issue_comment(
     perform(state, requests::delete_issue_comment(owner, repo, id)).await
 }
 
+/// Asks `login` to review, or withdraws the request.
+pub async fn gh_set_review_request(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    login: &str,
+    requested: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(
+        state,
+        requests::set_review_request(owner, repo, number, login, requested),
+    )
+    .await
+    .map(|_| ())
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(

@@ -697,6 +697,10 @@ pub struct Pull {
     pub base: PullRef,
     #[serde(default)]
     pub draft: bool,
+    /// Accounts asked to review that have not yet. GitHub takes a name off
+    /// once its review is in.
+    #[serde(default)]
+    pub requested_reviewers: Vec<GhListUser>,
     /// Whether the pull request merges cleanly. Only a single pull request
     /// carries it, not the list, and GitHub works it out on request: `None`
     /// means it has not finished yet.

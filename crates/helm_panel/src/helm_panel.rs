@@ -30,6 +30,7 @@ mod permissions;
 mod profile;
 mod comment_edits;
 mod pull_review_tab;
+mod pull_reviewers;
 mod pull_reviews;
 mod pulls;
 mod review_threads;
@@ -93,7 +94,7 @@ use helm_backend::github::{
     gh_create_review_comment, gh_list_pull_reviews, gh_list_review_threads,
     gh_set_thread_resolved, ThreadState, gh_update_review_comment, gh_delete_review_comment,
     gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles, gh_list_viewed_files,
-    gh_set_file_viewed,
+    gh_set_file_viewed, gh_set_review_request, gh_get_collaborators,
     gh_decline_org_invitation, gh_decline_repo_invitation, gh_delete_branch, gh_get_current_user,
     gh_get_pull, gh_get_pull_diff, gh_list_review_comments, gh_reply_to_review_comment, gh_list_check_runs, gh_merge_pull, gh_update_pull, gh_get_org_detail, gh_get_org_logins,
     gh_get_org_role, gh_get_repo_invitations, gh_get_repos, gh_get_traffic_clones,
@@ -432,6 +433,7 @@ pub struct HelmPanel {
     pr_checks: Vec<CheckRun>,
     pr_checks_state: LoadState,
     pr_reviews: Vec<PullReview>,
+    reviewers: pull_reviewers::ReviewerRequests,
     pr_reviews_error: Option<SharedString>,
     releases: Section<Release>,
     releases_list: ListView,
@@ -626,6 +628,7 @@ impl HelmPanel {
                 pr_checks: Vec::new(),
                 pr_checks_state: LoadState::Idle,
                 pr_reviews: Vec::new(),
+                reviewers: Default::default(),
                 pr_reviews_error: None,
                 releases: Section::default(),
                 releases_list: lists::releases_list(window, cx),

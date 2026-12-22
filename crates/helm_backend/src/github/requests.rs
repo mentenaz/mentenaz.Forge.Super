@@ -598,6 +598,25 @@ pub fn delete_issue_comment(owner: &str, name: &str, id: u64) -> ApiRequest {
     delete(repo_path(owner, name, &format!("/issues/comments/{id}")))
 }
 
+/// Asks an account to review a pull request, or withdraws the request.
+pub fn set_review_request(
+    owner: &str,
+    name: &str,
+    number: u64,
+    login: &str,
+    requested: bool,
+) -> ApiRequest {
+    with_body(
+        if requested { "POST" } else { "DELETE" },
+        repo_path(
+            owner,
+            name,
+            &format!("/pulls/{number}/requested_reviewers"),
+        ),
+        json!({ "reviewers": [login] }),
+    )
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -931,6 +950,18 @@ mod tests {
             let body = set_file_viewed("P1", "a/b.rs", viewed).body.unwrap();
             assert_eq!(body["variables"]["path"], "a/b.rs");
             assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
+    }
+
+    #[test]
+    fn review_request_requests() {
+        for (requested, method) in [(true, "POST"), (false, "DELETE")] {
+            let request = set_review_request("o", "r", 7, "ana", requested);
+            assert_eq!(
+                line(&request),
+                format!("{method} /repos/o/r/pulls/7/requested_reviewers")
+            );
+            assert_eq!(request.body, Some(json!({ "reviewers": ["ana"] })));
         }
     }
 
