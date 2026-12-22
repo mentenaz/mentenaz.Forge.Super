@@ -11,8 +11,8 @@ use helm_backend::github::helm_app_settings_url;
 use super::super::review_threads::{lines_label, new_comment};
 use super::*;
 
-/// A comment on lines that GitHub does not have yet. It outlives a Refresh,
-/// but not the tab.
+/// A comment on lines that GitHub does not have yet. It is kept on this
+/// computer (see `pending`) until it is posted or removed.
 pub(super) struct LineNote {
     pub(super) id: u64,
     pub(super) range: DiffLineRange,
@@ -139,6 +139,7 @@ impl PullReviewItem {
             note.held = true;
             note.editor.preview = false;
             note.editor.error = None;
+            self.save_pending(cx);
             cx.notify();
         }
     }
@@ -155,6 +156,7 @@ impl PullReviewItem {
 
     fn remove_note(&mut self, id: u64, cx: &mut Context<Self>) {
         self.notes.retain(|note| note.id != id);
+        self.save_pending(cx);
         cx.notify();
     }
 
@@ -280,6 +282,7 @@ impl PullReviewItem {
                     Ok(()) => {
                         this.finish = None;
                         this.notes.retain(|note| !ids.contains(&note.id));
+                        this.save_pending(cx);
                         this.reload_comments(cx);
                     }
                     Err(error) => {

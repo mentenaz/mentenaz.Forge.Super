@@ -3,6 +3,7 @@
 //! lines. From it you can reply, comment on lines and submit a review.
 
 pub(crate) mod line_comments;
+mod pending;
 mod reacting;
 mod replies;
 mod viewed;
@@ -222,6 +223,7 @@ impl PullReviewItem {
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        this.restore_pending(window, cx);
         this.load(cx);
         this
     }
