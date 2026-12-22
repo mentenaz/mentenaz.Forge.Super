@@ -5,7 +5,7 @@
 mod line_comments;
 mod replies;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui_component::{
@@ -19,7 +19,7 @@ use gpui_component::{
 use language::{Language, LanguageRegistry, Rope};
 
 use self::line_comments::{Editor, FinishReview, LineNote, NoteCard, render_note};
-use self::replies::render_thread;
+use self::replies::{Resolution, render_thread};
 use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
@@ -134,6 +134,12 @@ pub(super) struct PullReviewItem {
     /// The grammar of each changed file that has one, by path.
     grammars: Arc<HashMap<SharedString, Arc<Language>>>,
     threads: Arc<Vec<ReviewThread>>,
+    /// Whether each thread is resolved, by its first comment.
+    states: HashMap<u64, ThreadState>,
+    /// Resolved threads shown in full all the same, and threads being
+    /// resolved or unresolved, by their first comments.
+    expanded: HashSet<u64>,
+    resolving: HashSet<u64>,
     /// Why the comments could not be read, or that some were left out. The
     /// diff is shown either way.
     comment_notice: Option<SharedString>,
@@ -185,6 +191,9 @@ impl PullReviewItem {
             files: Vec::new(),
             grammars: Arc::default(),
             threads: Arc::default(),
+            states: HashMap::new(),
+            expanded: HashSet::new(),
+            resolving: HashSet::new(),
             comment_notice: None,
             drafts: HashMap::new(),
             notes: Vec::new(),
@@ -227,12 +236,13 @@ impl PullReviewItem {
 
         // Replacing the task drops an earlier load that is still running.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let (patch, comments, pull, viewer) = on_tokio(async move {
+            let (patch, comments, pull, viewer, states) = on_tokio(async move {
                 tokio::join!(
                     gh_get_pull_diff(&owner, &name, number, &gh_state),
                     gh_list_review_comments(&owner, &name, number, &gh_state),
                     gh_get_pull(owner.clone(), name.clone(), number, &gh_state),
                     gh_get_current_user(&gh_state),
+                    gh_list_review_threads(&owner, &name, number, &gh_state),
                 )
             })
             .await;
@@ -265,6 +275,7 @@ impl PullReviewItem {
                 match parsed {
                     Ok((files, grammars)) => {
                         this.set_comments(comments);
+                        this.set_thread_states(states);
                         this.set_pull(pull);
                         if let Ok(viewer) = viewer {
                             this.viewer = viewer.login;
@@ -291,6 +302,22 @@ impl PullReviewItem {
             Err(error) => {
                 self.comment_notice = Some(format!("Comments did not load: {error}").into());
                 self.threads = Arc::default();
+            }
+        }
+    }
+
+    fn set_thread_states(&mut self, states: Result<Vec<ThreadState>, GhError>) {
+        match states {
+            Ok(states) => {
+                self.states = states
+                    .into_iter()
+                    .filter_map(|state| Some((state.first_comment?, state)))
+                    .collect();
+            }
+            // The comments still show, only without Resolve.
+            Err(error) => {
+                self.states.clear();
+                self.comment_notice = Some(format!("Cannot resolve threads: {error}").into());
             }
         }
     }
@@ -422,6 +449,9 @@ impl PullReviewItem {
     fn render_diff(&self, cx: &mut Context<Self>) -> Diff {
         let threads = self.threads.clone();
         let drafts = self.drafts.clone();
+        let states = self.states.clone();
+        let expanded = self.expanded.clone();
+        let resolving = self.resolving.clone();
         let this = cx.weak_entity();
         let annotations = self.annotations(cx);
         let notes: Vec<NoteCard> = self.notes.iter().map(NoteCard::new).collect();
@@ -451,13 +481,23 @@ impl PullReviewItem {
                     _ => None,
                 };
                 match thread {
-                    Some(thread) => render_thread(
-                        thread,
-                        annotation.position().is_some(),
-                        thread.first_comment_id().and_then(|id| drafts.get(&id)),
-                        &this,
-                        cx,
-                    ),
+                    Some(thread) => {
+                        let first = thread.first_comment_id();
+                        render_thread(
+                            thread,
+                            annotation.position().is_some(),
+                            first.and_then(|id| drafts.get(&id)),
+                            first
+                                .and_then(|id| states.get(&id))
+                                .map(|state| Resolution {
+                                    state: state.clone(),
+                                    expanded: first.is_some_and(|id| expanded.contains(&id)),
+                                    busy: first.is_some_and(|id| resolving.contains(&id)),
+                                }),
+                            &this,
+                            cx,
+                        )
+                    }
                     None => div().into_any_element(),
                 }
             })

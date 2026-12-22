@@ -5,7 +5,57 @@ use super::line_comments::{Editor, render_editor};
 use super::*;
 use gpui::WeakEntity;
 
+/// Where a thread stands, for its card.
+pub(super) struct Resolution {
+    pub(super) state: ThreadState,
+    /// Shown in full although resolved.
+    pub(super) expanded: bool,
+    /// Being resolved or unresolved.
+    pub(super) busy: bool,
+}
+
 impl PullReviewItem {
+    fn toggle_expanded(&mut self, thread: u64, cx: &mut Context<Self>) {
+        if !self.expanded.remove(&thread) {
+            self.expanded.insert(thread);
+        }
+        cx.notify();
+    }
+
+    fn set_resolved(&mut self, thread: u64, resolved: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.states.get(&thread).map(|state| state.id.clone()) else {
+            return;
+        };
+        if !self.resolving.insert(thread) {
+            return;
+        }
+        cx.notify();
+        let gh_state = self.gh_state.clone();
+        cx.spawn(async move |this, cx| {
+            let done =
+                on_tokio(async move { gh_set_thread_resolved(&id, resolved, &gh_state).await })
+                    .await;
+            this.update(cx, |this, cx| {
+                this.resolving.remove(&thread);
+                match done {
+                    Ok(()) => {
+                        // Folded away again, whichever it was before.
+                        this.expanded.remove(&thread);
+                        this.reload_comments(cx);
+                    }
+                    Err(error) => {
+                        let doing = if resolved { "resolve" } else { "unresolve" };
+                        this.comment_notice =
+                            Some(format!("Could not {doing} the thread: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        })
+        .detach();
+    }
+
     /// Opens the reply box of a thread, adding `quoted` as a quote below
     /// anything already written there.
     fn open_reply(
@@ -107,6 +157,7 @@ pub(super) fn render_thread(
     thread: &ReviewThread,
     on_its_line: bool,
     draft: Option<&Editor>,
+    resolution: Option<Resolution>,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -177,13 +228,29 @@ pub(super) fn render_thread(
             )))
     });
     let comments: Vec<_> = comments.collect();
-    let reply = first.map(|first| {
+    let count = comments.len();
+    // A resolved thread is one line until asked for.
+    let folded = resolution
+        .as_ref()
+        .is_some_and(|resolution| resolution.state.resolved && !resolution.expanded);
+    let resolved = match (first, &resolution) {
+        (Some(first), Some(resolution)) if resolution.state.resolved => {
+            Some(render_resolved(first, resolution, count, tab, cx))
+        }
+        _ => None,
+    };
+    let comments = (!folded).then_some(comments).unwrap_or_default();
+    let reply = first.filter(|_| !folded).map(|first| {
         let url = thread
             .comments
             .first()
             .map(|comment| comment.html_url.clone())
             .unwrap_or_default();
-        render_reply(first, url, draft, tab, cx)
+        let resolve = resolution
+            .as_ref()
+            .filter(|resolution| !resolution.state.resolved && resolution.state.can_resolve)
+            .map(|resolution| resolve_button(first, true, resolution.busy, tab));
+        render_reply(first, url, draft, resolve, tab, cx)
     });
 
     let theme = cx.theme();
@@ -211,10 +278,76 @@ pub(super) fn render_thread(
                             .child(place),
                     )
                 })
+                .children(resolved)
                 .children(comments)
                 .children(reply),
         )
         .into_any_element()
+}
+
+fn resolve_button(
+    thread: u64,
+    resolve: bool,
+    busy: bool,
+    tab: &WeakEntity<PullReviewItem>,
+) -> Button {
+    let tab = tab.clone();
+    Button::new(("review-resolve", thread))
+        .ghost()
+        .xsmall()
+        .label(match (resolve, busy) {
+            (true, false) => "Resolve",
+            (true, true) => "Resolving…",
+            (false, false) => "Unresolve",
+            (false, true) => "Unresolving…",
+        })
+        .disabled(busy)
+        .on_click(move |_, _, cx| {
+            tab.update(cx, |tab, cx| tab.set_resolved(thread, resolve, cx))
+                .log_err();
+        })
+}
+
+/// The line that stands for a resolved thread.
+fn render_resolved(
+    thread: u64,
+    resolution: &Resolution,
+    comments: usize,
+    tab: &WeakEntity<PullReviewItem>,
+    cx: &mut App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let by = resolution.state.resolved_by.as_ref().map_or_else(
+        || "Resolved".to_string(),
+        |login| format!("Resolved by {login}"),
+    );
+    let count = match comments {
+        1 => "1 comment".to_string(),
+        count => format!("{count} comments"),
+    };
+    let show = tab.clone();
+    h_flex()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child(Icon::new(IconName::Check).xsmall())
+        .child(format!("{by} · {count}"))
+        .child(div().flex_1())
+        .child(
+            Button::new(("review-resolved-show", thread))
+                .ghost()
+                .xsmall()
+                .label(if resolution.expanded { "Hide" } else { "Show" })
+                .on_click(move |_, _, cx| {
+                    show.update(cx, |tab, cx| tab.toggle_expanded(thread, cx))
+                        .log_err();
+                }),
+        )
+        .when(resolution.state.can_unresolve, |row| {
+            row.child(resolve_button(thread, false, resolution.busy, tab))
+        })
 }
 
 /// The foot of a thread: a Reply button, or the reply being written. `url` is
@@ -223,6 +356,7 @@ fn render_reply(
     thread: u64,
     url: String,
     draft: Option<&Editor>,
+    resolve: Option<Button>,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::Div {
@@ -234,18 +368,15 @@ fn render_reply(
         .border_color(theme.border);
     let Some(draft) = draft else {
         let tab = tab.clone();
-        return footer.child(
-            h_flex().child(
-                Button::new(("review-reply", thread))
-                    .outline()
-                    .xsmall()
-                    .label("Reply")
-                    .on_click(move |_, window, cx| {
-                        tab.update(cx, |tab, cx| tab.open_reply(thread, None, window, cx))
-                            .log_err();
-                    }),
-            ),
-        );
+        let reply = Button::new(("review-reply", thread))
+            .outline()
+            .xsmall()
+            .label("Reply")
+            .on_click(move |_, window, cx| {
+                tab.update(cx, |tab, cx| tab.open_reply(thread, None, window, cx))
+                    .log_err();
+            });
+        return footer.child(h_flex().justify_between().child(reply).children(resolve));
     };
 
     let tabs = tab.clone();

@@ -184,6 +184,64 @@ pub fn branches(owner: &str, name: &str) -> ApiRequest {
     get(repo_path(owner, name, "/branches?per_page=100"))
 }
 
+const REVIEW_THREADS_QUERY: &str = "\
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved viewerCanResolve viewerCanUnresolve
+          resolvedBy { login }
+          comments(first: 1) { nodes { fullDatabaseId } }
+        }
+      }
+    }
+  }
+}";
+
+const RESOLVE_THREAD_MUTATION: &str = "\
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { id } }
+}";
+
+const UNRESOLVE_THREAD_MUTATION: &str = "\
+mutation($thread: ID!) {
+  unresolveReviewThread(input: {threadId: $thread}) { thread { id } }
+}";
+
+fn graphql(query: &str, variables: Value) -> ApiRequest {
+    ApiRequest {
+        rate_limit_resource: "graphql",
+        ..with_body(
+            "POST",
+            "/graphql".to_string(),
+            json!({ "query": query, "variables": variables }),
+        )
+    }
+}
+
+/// A hundred of a pull request's review threads and whether each is
+/// resolved, which only the GraphQL API says. `after` continues a list.
+pub fn review_threads(owner: &str, name: &str, number: u64, after: Option<&str>) -> ApiRequest {
+    graphql(
+        REVIEW_THREADS_QUERY,
+        json!({ "owner": owner, "name": name, "number": number, "after": after }),
+    )
+}
+
+/// Resolves a review thread, or opens it again. `thread` is its GraphQL id.
+pub fn set_thread_resolved(thread: &str, resolved: bool) -> ApiRequest {
+    graphql(
+        if resolved {
+            RESOLVE_THREAD_MUTATION
+        } else {
+            UNRESOLVE_THREAD_MUTATION
+        },
+        json!({ "thread": thread }),
+    )
+}
+
 /// GitHub's GraphQL query for the branches and tags of a repository whose
 /// names contain `$query`, anywhere in them. The REST API can only match
 /// the start of a ref's name (`git/matching-refs`).
@@ -772,6 +830,22 @@ mod tests {
         assert_eq!(body["variables"]["query"], "login \"fix\"");
         assert_eq!(body["variables"]["first"], 50);
         assert!(body["query"].as_str().unwrap().contains("refs/heads/"));
+    }
+
+    #[test]
+    fn review_thread_requests() {
+        let list = review_threads("o", "r", 7, None);
+        assert_eq!(line(&list), "POST /graphql");
+        assert_eq!(list.rate_limit_resource, "graphql");
+        let body = list.body.unwrap();
+        assert_eq!(body["variables"]["number"], 7);
+        assert_eq!(body["variables"]["after"], Value::Null);
+
+        for (resolved, mutation) in [(true, "  resolve"), (false, "  unresolve")] {
+            let body = set_thread_resolved("T1", resolved).body.unwrap();
+            assert_eq!(body["variables"]["thread"], "T1");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
     }
 
     #[test]

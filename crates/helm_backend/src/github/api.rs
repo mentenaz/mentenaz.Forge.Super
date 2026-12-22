@@ -223,9 +223,158 @@ pub struct RefMatches {
     pub tags: Vec<String>,
 }
 
+/// Whether one review thread of a pull request is resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadState {
+    /// Its GraphQL id, which resolving it takes.
+    pub id: String,
+    /// The id of its first comment, as the REST API numbers it.
+    pub first_comment: Option<u64>,
+    pub resolved: bool,
+    pub resolved_by: Option<String>,
+    pub can_resolve: bool,
+    pub can_unresolve: bool,
+}
+
 #[derive(Deserialize)]
-struct GraphQlAnswer {
-    data: Option<RefSearchData>,
+struct ThreadsData {
+    repository: Option<ThreadsRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadsRepository {
+    pull_request: Option<ThreadsPull>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadsPull {
+    review_threads: ThreadConnection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadConnection {
+    page_info: PageInfo,
+    nodes: Vec<ThreadNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadNode {
+    id: String,
+    is_resolved: bool,
+    viewer_can_resolve: bool,
+    viewer_can_unresolve: bool,
+    resolved_by: Option<ResolvedBy>,
+    comments: ThreadComments,
+}
+
+#[derive(Deserialize)]
+struct ResolvedBy {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct ThreadComments {
+    nodes: Vec<ThreadComment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadComment {
+    /// A 64-bit number, which GraphQL sends as text.
+    full_database_id: Option<String>,
+}
+
+impl From<ThreadNode> for ThreadState {
+    fn from(node: ThreadNode) -> Self {
+        Self {
+            id: node.id,
+            first_comment: node
+                .comments
+                .nodes
+                .into_iter()
+                .next()
+                .and_then(|comment| comment.full_database_id?.parse().ok()),
+            resolved: node.is_resolved,
+            resolved_by: node.resolved_by.map(|by| by.login),
+            can_resolve: node.viewer_can_resolve,
+            can_unresolve: node.viewer_can_unresolve,
+        }
+    }
+}
+
+/// The error a GraphQL answer lists, as the one REST would have given.
+fn graphql_failure(errors: Vec<GraphQlError>, doing: &str) -> Option<GhError> {
+    let error = errors.into_iter().next()?;
+    let message = error.message;
+    Some(match error.kind.as_deref() {
+        Some("NOT_FOUND") => GhError::NotFound { message },
+        Some("FORBIDDEN") => GhError::Forbidden { message },
+        _ => GhError::Other(format!("GitHub could not {doing}: {message}")),
+    })
+}
+
+/// The review threads of a pull request, up to a thousand of them.
+pub async fn gh_list_review_threads(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Vec<ThreadState>, GhError> {
+    let mut threads = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_REVIEW_COMMENT_PAGES {
+        let request = requests::review_threads(owner, repo, number, after.as_deref());
+        let answer: GraphQlAnswer<ThreadsData> = fetch(state, request).await?;
+        if let Some(error) = graphql_failure(answer.errors, "list the review threads") {
+            return Err(error);
+        }
+        let page = answer
+            .data
+            .and_then(|data| data.repository)
+            .and_then(|repository| repository.pull_request)
+            .ok_or_else(|| GhError::NotFound {
+                message: "Not Found".into(),
+            })?
+            .review_threads;
+        threads.extend(page.nodes.into_iter().map(ThreadState::from));
+        if !page.page_info.has_next_page {
+            break;
+        }
+        after = page.page_info.end_cursor;
+    }
+    Ok(threads)
+}
+
+/// Resolves a review thread, or opens it again.
+pub async fn gh_set_thread_resolved(
+    thread: &str,
+    resolved: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_thread_resolved(thread, resolved)).await?;
+    let doing = if resolved {
+        "resolve the thread"
+    } else {
+        "unresolve the thread"
+    };
+    graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
+}
+
+#[derive(Deserialize)]
+struct GraphQlAnswer<T = RefSearchData> {
+    data: Option<T>,
     #[serde(default)]
     errors: Vec<GraphQlError>,
 }
@@ -1621,6 +1770,23 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(ref_matches(missing), Err(GhError::NotFound { .. })));
+    }
+
+    #[test]
+    fn a_thread_is_matched_by_its_first_comment() {
+        let node: ThreadNode = serde_json::from_value(json!({
+            "id": "T1",
+            "isResolved": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": true,
+            "resolvedBy": { "login": "ana" },
+            "comments": { "nodes": [{ "fullDatabaseId": "3000000001" }] },
+        }))
+        .unwrap();
+        let thread = ThreadState::from(node);
+        assert_eq!(thread.first_comment, Some(3_000_000_001));
+        assert_eq!(thread.resolved_by.as_deref(), Some("ana"));
+        assert!(thread.resolved && thread.can_unresolve && !thread.can_resolve);
     }
 
     #[test]

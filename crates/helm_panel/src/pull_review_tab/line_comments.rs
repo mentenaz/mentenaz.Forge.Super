@@ -186,6 +186,8 @@ impl PullReviewItem {
                     Ok(comment) => {
                         this.remove_note(id, cx);
                         this.add_thread(comment);
+                        // The new thread's state, so it can be resolved.
+                        this.reload_comments(cx);
                     }
                     Err(error) => {
                         if let Some(note) = this.note_mut(id) {
@@ -294,19 +296,22 @@ impl PullReviewItem {
     }
 
     /// Reads the comments again, leaving the diff where it is.
-    fn reload_comments(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_comments(&mut self, cx: &mut Context<Self>) {
         let owner = self.target.owner.clone();
         let name = self.target.repo_name.clone();
         let number = self.target.number;
         let gh_state = self.gh_state.clone();
         cx.spawn(async move |this, cx| {
-            let comments =
-                on_tokio(
-                    async move { gh_list_review_comments(&owner, &name, number, &gh_state).await },
+            let (comments, states) = on_tokio(async move {
+                tokio::join!(
+                    gh_list_review_comments(&owner, &name, number, &gh_state),
+                    gh_list_review_threads(&owner, &name, number, &gh_state),
                 )
-                .await;
+            })
+            .await;
             this.update(cx, |this, cx| {
                 this.set_comments(comments);
+                this.set_thread_states(states);
                 this.count_comments();
                 cx.notify();
             })
