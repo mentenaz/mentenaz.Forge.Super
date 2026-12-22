@@ -1699,6 +1699,52 @@ pub async fn gh_change_issue(request: requests::ApiRequest, state: &GhState) -> 
     fetch::<serde_json::Value>(state, request).await.map(|_| ())
 }
 
+#[derive(Deserialize)]
+struct Reaction {
+    id: u64,
+    user: Option<GhListUser>,
+}
+
+/// Adds `login`'s reaction to a comment, or takes it off if it is there.
+/// `token` must be that account's.
+pub async fn gh_toggle_reaction(
+    owner: &str,
+    repo: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+    login: &str,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let found: Vec<Reaction> = fetch(
+        state,
+        requests::reactions(owner, repo, on_line, comment, content),
+    )
+    .await?;
+    let own = found.iter().find(|reaction| {
+        reaction
+            .user
+            .as_ref()
+            .is_some_and(|user| user.login.eq_ignore_ascii_case(login))
+    });
+    match own {
+        Some(reaction) => {
+            let id = reaction.id;
+            perform(
+                state,
+                requests::remove_reaction(owner, repo, on_line, comment, id),
+            )
+            .await
+        }
+        None => fetch::<serde_json::Value>(
+            state,
+            requests::add_reaction(owner, repo, on_line, comment, content),
+        )
+        .await
+        .map(|_| ()),
+    }
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(

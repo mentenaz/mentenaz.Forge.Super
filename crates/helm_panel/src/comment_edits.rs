@@ -80,6 +80,7 @@ impl HelmPanel {
                     .child(markdown(with_emojis(&body)))
                     .into_any_element(),
             })
+            .child(self.render_comment_reactions(comment, cx))
     }
 
     fn render_comment_edit(&self, id: u64, editor: &Editor, cx: &mut Context<Self>) -> gpui::Div {

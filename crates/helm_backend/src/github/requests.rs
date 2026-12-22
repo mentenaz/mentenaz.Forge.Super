@@ -701,6 +701,55 @@ pub fn set_assignee(owner: &str, name: &str, number: u64, login: &str, on: bool)
     )
 }
 
+/// Where a comment's reactions are: `issues` comments are those of the
+/// conversation, the others are on lines of a diff.
+fn reactions_path(owner: &str, name: &str, on_line: bool, comment: u64) -> String {
+    let kind = if on_line { "pulls" } else { "issues" };
+    repo_path(owner, name, &format!("/{kind}/comments/{comment}/reactions"))
+}
+
+/// Who reacted to a comment with `content`.
+pub fn reactions(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+) -> ApiRequest {
+    get(format!(
+        "{}?content={}&per_page=100",
+        reactions_path(owner, name, on_line, comment),
+        seg(content)
+    ))
+}
+
+pub fn add_reaction(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+) -> ApiRequest {
+    with_body(
+        "POST",
+        reactions_path(owner, name, on_line, comment),
+        json!({ "content": content }),
+    )
+}
+
+pub fn remove_reaction(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    reaction: u64,
+) -> ApiRequest {
+    delete(format!(
+        "{}/{reaction}",
+        reactions_path(owner, name, on_line, comment)
+    ))
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -1088,6 +1137,18 @@ mod tests {
         let off = set_assignee("o", "r", 7, "ana", false);
         assert_eq!(line(&off), "DELETE /repos/o/r/issues/7/assignees");
         assert_eq!(off.body, Some(json!({ "assignees": ["ana"] })));
+    }
+
+    #[test]
+    fn reaction_requests() {
+        assert_eq!(
+            line(&reactions("o", "r", false, 5, "+1")),
+            "GET /repos/o/r/issues/comments/5/reactions?content=%2B1&per_page=100"
+        );
+        assert_eq!(
+            line(&remove_reaction("o", "r", true, 5, 9)),
+            "DELETE /repos/o/r/pulls/comments/5/reactions/9"
+        );
     }
 
     #[test]

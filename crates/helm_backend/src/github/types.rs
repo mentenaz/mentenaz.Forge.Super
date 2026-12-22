@@ -785,6 +785,29 @@ pub struct Comment {
     pub created_at: String,
     #[serde(default)]
     pub html_url: String,
+    #[serde(default)]
+    pub reactions: Reactions,
+}
+
+/// How many of each reaction a comment has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reactions {
+    #[serde(rename = "+1", default)]
+    pub plus_one: u64,
+    #[serde(rename = "-1", default)]
+    pub minus_one: u64,
+    #[serde(default)]
+    pub laugh: u64,
+    #[serde(default)]
+    pub hooray: u64,
+    #[serde(default)]
+    pub confused: u64,
+    #[serde(default)]
+    pub heart: u64,
+    #[serde(default)]
+    pub rocket: u64,
+    #[serde(default)]
+    pub eyes: u64,
 }
 
 /// One comment on a line of a pull request's diff —
@@ -801,6 +824,8 @@ pub struct ReviewComment {
     pub created_at: String,
     #[serde(default)]
     pub html_url: String,
+    #[serde(default)]
+    pub reactions: Reactions,
     /// The file commented on.
     pub path: String,
     /// The line in the diff as it is now. `None` once later commits moved the

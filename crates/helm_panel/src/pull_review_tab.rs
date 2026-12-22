@@ -3,6 +3,7 @@
 //! lines. From it you can reply, comment on lines and submit a review.
 
 pub(crate) mod line_comments;
+mod reacting;
 mod replies;
 mod viewed;
 
@@ -152,6 +153,8 @@ pub(super) struct PullReviewItem {
     notes: Vec<LineNote>,
     next_note: u64,
     finish: Option<FinishReview>,
+    /// The comment whose reaction choices are showing.
+    reaction_picking: Option<u64>,
     viewed: ViewedFiles,
     /// Wraps long lines instead of scrolling sideways.
     wrap: bool,
@@ -206,6 +209,7 @@ impl PullReviewItem {
             notes: Vec::new(),
             next_note: 0,
             finish: None,
+            reaction_picking: None,
             viewed: ViewedFiles::default(),
             wrap: false,
             head_sha: String::new(),
@@ -477,6 +481,7 @@ impl PullReviewItem {
         let reviewing = self.held_count() > 0;
         let adds_to = this.clone();
         let can_comment = !self.head_sha.is_empty();
+        let picking = self.reaction_picking;
         Diff::new(&self.diff)
             .soft_wrap(self.wrap)
             .render_header_suffix(self.viewed_checkbox_in_header(cx))
@@ -517,6 +522,7 @@ impl PullReviewItem {
                                 }),
                             Own {
                                 viewer: &viewer,
+                                picking,
                                 edits: &edits,
                             },
                             &this,

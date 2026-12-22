@@ -45,7 +45,7 @@ pub use api::{
     gh_search_refs, gh_update_repo, gh_update_topics, gh_update_user, RefMatches, ThreadState,
     gh_list_review_threads, gh_set_thread_resolved, gh_update_review_comment,
     gh_delete_review_comment, gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles,
-    gh_list_viewed_files, gh_set_file_viewed, gh_set_review_request, gh_list_pull_commits, gh_set_pull_draft, gh_rerun_failed_jobs, gh_update_pull_branch, gh_get_issue_meta, gh_list_labels, gh_list_assignees, gh_change_issue,
+    gh_list_viewed_files, gh_set_file_viewed, gh_set_review_request, gh_list_pull_commits, gh_set_pull_draft, gh_rerun_failed_jobs, gh_update_pull_branch, gh_get_issue_meta, gh_list_labels, gh_list_assignees, gh_change_issue, gh_toggle_reaction,
 };
 pub use cache::{CachedResponse, MAX_CACHED_RESPONSES, RateLimit, ResponseCache};
 pub use clone::{
@@ -68,7 +68,7 @@ pub use types::{
     CommitDetail, CommitFile, CommitSummary, CompareFile, CompareResult, Deployment,
     FileClassification, GhState, GitHubUser, GitHubUserDetail, Issue, MAX_CONCURRENT_REQUESTS,
     MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TEXT_BYTES, MergeResult, OrgDetail, OrgInvitation, OrgMember, Package,
-    PackageVersion, Pull, PullRef, PullRefRepo, IssueMeta, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
+    PackageVersion, Pull, PullRef, PullRefRepo, IssueMeta, Reactions, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
     RepoPermissions, RepoRef, RepoTraffic, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchCodeMatchFragment, SearchRepoResult, Tag, TreeEntry, TreeEntryKind, TreeLoadResult,
     TreeNode, WorkflowJob, WorkflowRun, build_tree, classify_file, classify_ref_movement,
