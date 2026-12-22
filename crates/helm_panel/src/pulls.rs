@@ -126,6 +126,7 @@ impl HelmPanel {
         self.navigate_to(HelmScreen::PrDetail, cx);
         self.reset_comment_box();
         self.pr_checks.clear();
+        self.check_rerun = Default::default();
         self.pr_reviews.clear();
         self.reviewers = Default::default();
         self.commits_of_pr = Default::default();
@@ -776,7 +777,13 @@ impl HelmPanel {
                     .when(open, |col| col.child(self.render_merge_status(&pr, cx))),
             )
             .child(Separator::horizontal())
-            .child(div().p_3().child(self.render_checks(cx)))
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_2()
+                    .child(self.render_checks(cx))
+                    .children(self.render_check_rerun(cx)),
+            )
             .child(Separator::horizontal())
             .when(open, |column| {
                 column

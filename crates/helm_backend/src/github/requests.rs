@@ -641,6 +641,18 @@ pub fn pull_commits(owner: &str, name: &str, number: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/pulls/{number}/commits")))
 }
 
+/// Runs the failed jobs of a finished workflow run again, and those that
+/// depend on them.
+pub fn rerun_failed_jobs(owner: &str, name: &str, run: u64) -> ApiRequest {
+    ApiRequest {
+        method: "POST",
+        path: repo_path(owner, name, &format!("/actions/runs/{run}/rerun-failed-jobs")),
+        body: None,
+        accept: ApiResponseFormat::Json,
+        rate_limit_resource: "core",
+    }
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -999,6 +1011,14 @@ mod tests {
             assert_eq!(body["variables"]["pull"], "P1");
             assert!(body["query"].as_str().unwrap().contains(mutation));
         }
+    }
+
+    #[test]
+    fn rerun_request() {
+        assert_eq!(
+            line(&rerun_failed_jobs("o", "r", 9)),
+            "POST /repos/o/r/actions/runs/9/rerun-failed-jobs"
+        );
     }
 
     #[test]

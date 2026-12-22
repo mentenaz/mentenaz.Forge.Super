@@ -1641,6 +1641,16 @@ pub async fn gh_set_pull_draft(pull: &str, draft: bool, state: &GhState) -> Resu
     graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
 }
 
+/// Runs the failed jobs of a workflow run again.
+pub async fn gh_rerun_failed_jobs(
+    owner: &str,
+    repo: &str,
+    run: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::rerun_failed_jobs(owner, repo, run)).await
+}
+
 /// Submits a review. See [`requests::create_review`].
 #[allow(clippy::too_many_arguments)]
 pub async fn gh_create_review(
