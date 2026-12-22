@@ -372,6 +372,106 @@ pub async fn gh_set_thread_resolved(
     graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
 }
 
+/// Which files of a pull request the signed-in account has viewed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewedFiles {
+    /// The pull request's GraphQL id, which marking a file takes.
+    pub pull_id: String,
+    pub viewed: Vec<String>,
+    /// Viewed once, and changed since.
+    pub changed_since: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FilesData {
+    repository: Option<FilesRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilesRepository {
+    pull_request: Option<FilesPull>,
+}
+
+#[derive(Deserialize)]
+struct FilesPull {
+    id: String,
+    files: Option<FileConnection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileConnection {
+    page_info: PageInfo,
+    nodes: Vec<FileNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileNode {
+    path: String,
+    viewer_viewed_state: String,
+}
+
+impl ViewedFiles {
+    fn add(&mut self, files: Vec<FileNode>) {
+        for file in files {
+            match file.viewer_viewed_state.as_str() {
+                "VIEWED" => self.viewed.push(file.path),
+                "DISMISSED" => self.changed_since.push(file.path),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The viewed marks of a pull request, over up to a thousand of its files.
+pub async fn gh_list_viewed_files(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<ViewedFiles, GhError> {
+    let mut viewed = ViewedFiles::default();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_REVIEW_COMMENT_PAGES {
+        let request = requests::viewed_files(owner, repo, number, after.as_deref());
+        let answer: GraphQlAnswer<FilesData> = fetch(state, request).await?;
+        if let Some(error) = graphql_failure(answer.errors, "list the viewed files") {
+            return Err(error);
+        }
+        let pull = answer
+            .data
+            .and_then(|data| data.repository)
+            .and_then(|repository| repository.pull_request)
+            .ok_or_else(|| GhError::NotFound {
+                message: "Not Found".into(),
+            })?;
+        viewed.pull_id = pull.id;
+        let Some(files) = pull.files else {
+            break;
+        };
+        viewed.add(files.nodes);
+        if !files.page_info.has_next_page {
+            break;
+        }
+        after = files.page_info.end_cursor;
+    }
+    Ok(viewed)
+}
+
+/// Marks a file of a pull request as viewed, or takes the mark off.
+pub async fn gh_set_file_viewed(
+    pull: &str,
+    path: &str,
+    viewed: bool,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let answer: GraphQlAnswer<serde_json::Value> =
+        fetch(state, requests::set_file_viewed(pull, path, viewed)).await?;
+    graphql_failure(answer.errors, "mark the file").map_or(Ok(()), Err)
+}
+
 #[derive(Deserialize)]
 struct GraphQlAnswer<T = RefSearchData> {
     data: Option<T>,

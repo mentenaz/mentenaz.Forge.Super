@@ -4,6 +4,7 @@
 
 pub(crate) mod line_comments;
 mod replies;
+mod viewed;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -151,6 +152,9 @@ pub(super) struct PullReviewItem {
     notes: Vec<LineNote>,
     next_note: u64,
     finish: Option<FinishReview>,
+    viewed: ViewedFiles,
+    /// Wraps long lines instead of scrolling sideways.
+    wrap: bool,
     /// The commit the diff was read at, which new comments are pinned to.
     head_sha: String,
     /// Who opened the pull request, and whose account this tab uses.
@@ -202,6 +206,8 @@ impl PullReviewItem {
             notes: Vec::new(),
             next_note: 0,
             finish: None,
+            viewed: ViewedFiles::default(),
+            wrap: false,
             head_sha: String::new(),
             author: String::new(),
             viewer: login,
@@ -239,13 +245,14 @@ impl PullReviewItem {
 
         // Replacing the task drops an earlier load that is still running.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let (patch, comments, pull, viewer, states) = on_tokio(async move {
+            let (patch, comments, pull, viewer, states, viewed) = on_tokio(async move {
                 tokio::join!(
                     gh_get_pull_diff(&owner, &name, number, &gh_state),
                     gh_list_review_comments(&owner, &name, number, &gh_state),
                     gh_get_pull(owner.clone(), name.clone(), number, &gh_state),
                     gh_get_current_user(&gh_state),
                     gh_list_review_threads(&owner, &name, number, &gh_state),
+                    gh_list_viewed_files(&owner, &name, number, &gh_state),
                 )
             })
             .await;
@@ -284,6 +291,7 @@ impl PullReviewItem {
                             this.viewer = viewer.login;
                         }
                         this.show(files, grammars, cx);
+                        this.set_viewed(viewed, cx);
                     }
                     Err(error) => {
                         this.load_state = LoadState::Error;
@@ -470,6 +478,8 @@ impl PullReviewItem {
         let adds_to = this.clone();
         let can_comment = !self.head_sha.is_empty();
         Diff::new(&self.diff)
+            .soft_wrap(self.wrap)
+            .render_header_suffix(self.viewed_checkbox_in_header(cx))
             .annotations(annotations)
             .when(can_comment, |diff| {
                 diff.on_add_annotation(move |range, window, cx| {
@@ -612,6 +622,18 @@ impl PullReviewItem {
                     })),
             )
             .child(
+                Button::new("pr-review-wrap")
+                    .ghost()
+                    .xsmall()
+                    .label("Wrap")
+                    .selected(self.wrap)
+                    .tooltip("Wrap long lines")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.wrap = !this.wrap;
+                        cx.notify();
+                    })),
+            )
+            .child(
                 Button::new("pr-review-previous")
                     .ghost()
                     .xsmall()
@@ -690,6 +712,12 @@ impl PullReviewItem {
                     Some((directory, name)) => (directory.to_string(), name.to_string()),
                     None => (String::new(), path.to_string()),
                 };
+                let tick = self.viewed_checkbox(("pr-review-file-viewed", index), &path, None, cx);
+                let changed = self
+                    .viewed
+                    .changed_since
+                    .iter()
+                    .any(|changed| changed.as_str() == path.as_ref());
                 h_flex()
                     .id(("pr-review-file", index))
                     .w_full()
@@ -699,6 +727,7 @@ impl PullReviewItem {
                     .text_xs()
                     .cursor_pointer()
                     .hover(|row| row.bg(theme.list_hover))
+                    .children(tick)
                     .child(div().flex_none().child(name))
                     .child(
                         div()
@@ -708,6 +737,9 @@ impl PullReviewItem {
                             .text_color(theme.muted_foreground)
                             .child(directory),
                     )
+                    .when(changed, |row| {
+                        row.child(div().flex_none().text_color(theme.warning).child("Changed"))
+                    })
                     .when(file.comments > 0, |row| {
                         row.child(
                             h_flex()
@@ -746,10 +778,12 @@ impl PullReviewItem {
                     .pb_1()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(match self.files.len() {
-                        1 => "1 file changed".to_string(),
-                        count => format!("{count} files changed"),
-                    }),
+                    .child(
+                        match self.files.len() {
+                            1 => "1 file changed".to_string(),
+                            count => format!("{count} files changed"),
+                        } + &self.viewed_count(),
+                    ),
             )
             .child(
                 div()

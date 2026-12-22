@@ -242,6 +242,51 @@ pub fn set_thread_resolved(thread: &str, resolved: bool) -> ApiRequest {
     )
 }
 
+const VIEWED_FILES_QUERY: &str = "\
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      files(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { path viewerViewedState }
+      }
+    }
+  }
+}";
+
+const MARK_VIEWED_MUTATION: &str = "\
+mutation($pull: ID!, $path: String!) {
+  markFileAsViewed(input: {pullRequestId: $pull, path: $path}) { clientMutationId }
+}";
+
+const UNMARK_VIEWED_MUTATION: &str = "\
+mutation($pull: ID!, $path: String!) {
+  unmarkFileAsViewed(input: {pullRequestId: $pull, path: $path}) { clientMutationId }
+}";
+
+/// A hundred of a pull request's files and whether the signed-in account has
+/// marked each as viewed. `after` continues a list.
+pub fn viewed_files(owner: &str, name: &str, number: u64, after: Option<&str>) -> ApiRequest {
+    graphql(
+        VIEWED_FILES_QUERY,
+        json!({ "owner": owner, "name": name, "number": number, "after": after }),
+    )
+}
+
+/// Marks a file of a pull request as viewed, or takes the mark off. `pull`
+/// is the pull request's GraphQL id.
+pub fn set_file_viewed(pull: &str, path: &str, viewed: bool) -> ApiRequest {
+    graphql(
+        if viewed {
+            MARK_VIEWED_MUTATION
+        } else {
+            UNMARK_VIEWED_MUTATION
+        },
+        json!({ "pull": pull, "path": path }),
+    )
+}
+
 /// GitHub's GraphQL query for the branches and tags of a repository whose
 /// names contain `$query`, anywhere in them. The REST API can only match
 /// the start of a ref's name (`git/matching-refs`).
@@ -875,6 +920,18 @@ mod tests {
             line(&delete_issue_comment("o", "r", 6)),
             "DELETE /repos/o/r/issues/comments/6"
         );
+    }
+
+    #[test]
+    fn viewed_file_requests() {
+        let list = viewed_files("o", "r", 7, Some("c1"));
+        assert_eq!(line(&list), "POST /graphql");
+        assert_eq!(list.body.unwrap()["variables"]["after"], "c1");
+        for (viewed, mutation) in [(true, "  markFileAsViewed"), (false, "  unmarkFileAsViewed")] {
+            let body = set_file_viewed("P1", "a/b.rs", viewed).body.unwrap();
+            assert_eq!(body["variables"]["path"], "a/b.rs");
+            assert!(body["query"].as_str().unwrap().contains(mutation));
+        }
     }
 
     #[test]
