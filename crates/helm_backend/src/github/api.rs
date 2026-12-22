@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1266,6 +1266,43 @@ pub async fn gh_reply_to_review_comment(
         requests::reply_to_review_comment(owner, repo, number, comment_id, body),
     )
     .await
+}
+
+/// Posts one comment on a pull request's diff. See
+/// [`requests::create_review_comment`].
+pub async fn gh_create_review_comment(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    commit: &str,
+    comment: &NewReviewComment,
+    state: &GhState,
+) -> Result<ReviewComment, GhError> {
+    fetch(
+        state,
+        requests::create_review_comment(owner, repo, number, commit, comment),
+    )
+    .await
+}
+
+/// Submits a review. See [`requests::create_review`].
+#[allow(clippy::too_many_arguments)]
+pub async fn gh_create_review(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    commit: &str,
+    verdict: ReviewVerdict,
+    summary: &str,
+    comments: &[NewReviewComment],
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(
+        state,
+        requests::create_review(owner, repo, number, commit, verdict, summary, comments),
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Closes, reopens or edits a pull request. See [`requests::update_pull`]

@@ -785,6 +785,11 @@ pub struct ReviewComment {
     /// The line at the time of the comment.
     #[serde(default)]
     pub original_line: Option<u64>,
+    /// The first of several lines; `line` is the last. `None` for one line.
+    #[serde(default)]
+    pub start_line: Option<u64>,
+    #[serde(default)]
+    pub original_start_line: Option<u64>,
     /// `LEFT` for the old version of the file, `RIGHT` for the new one.
     #[serde(default)]
     pub side: Option<String>,
@@ -794,6 +799,42 @@ pub struct ReviewComment {
     /// `line` or `file`.
     #[serde(default)]
     pub subject_type: Option<String>,
+}
+
+/// A comment about to be made on a line, or a run of lines, of a pull
+/// request's diff. GitHub takes the same fields on its own and as part of a
+/// review.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NewReviewComment {
+    pub path: String,
+    /// The line commented on, or the last of several.
+    pub line: u64,
+    /// `LEFT` for the old version of the file, `RIGHT` for the new one.
+    pub side: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_side: Option<&'static str>,
+    pub body: String,
+}
+
+/// What a review concludes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewVerdict {
+    Comment,
+    Approve,
+    RequestChanges,
+}
+
+impl ReviewVerdict {
+    /// GitHub's name for it.
+    pub fn event(self) -> &'static str {
+        match self {
+            Self::Comment => "COMMENT",
+            Self::Approve => "APPROVE",
+            Self::RequestChanges => "REQUEST_CHANGES",
+        }
+    }
 }
 
 /// One downloadable file attached to a release.

@@ -1,23 +1,9 @@
 //! A thread's card in the review tab, and the reply being written under it.
 
-use gpui::WeakEntity;
-use gpui_component::tab::{Tab, TabBar, TabVariant};
-use helm_backend::github::helm_app_settings_url;
-
-use super::super::review_threads::quote;
+use super::super::review_threads::{lines_label, quote};
+use super::line_comments::{Editor, render_editor};
 use super::*;
-
-/// A reply not yet sent. It outlives a Refresh.
-#[derive(Clone)]
-pub(super) struct ReplyDraft {
-    input: Entity<TextareaState>,
-    suggestions: Entity<Suggestions>,
-    preview: bool,
-    sending: bool,
-    error: Option<SharedString>,
-    /// Whether the failure was GitHub not letting this account post.
-    refused: bool,
-}
+use gpui::WeakEntity;
 
 impl PullReviewItem {
     /// Opens the reply box of a thread, adding `quoted` as a quote below
@@ -29,21 +15,10 @@ impl PullReviewItem {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = self.drafts.entry(thread).or_insert_with(|| {
-            let input = cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(3, 12)
-                    .placeholder("Reply… Markdown works here.")
-            });
-            ReplyDraft {
-                suggestions: cx.new(|cx| Suggestions::new(input.clone(), cx)),
-                input,
-                preview: false,
-                sending: false,
-                error: None,
-                refused: false,
-            }
-        });
+        let draft = self
+            .drafts
+            .entry(thread)
+            .or_insert_with(|| Editor::new("Reply… Markdown works here.", window, cx));
         if draft.sending {
             return;
         }
@@ -66,16 +41,11 @@ impl PullReviewItem {
         let Some(draft) = self.drafts.get_mut(&thread) else {
             return;
         };
-        let body = draft.input.read(cx).value().trim().to_string();
+        let body = draft.text(cx);
         if body.is_empty() || draft.sending {
             return;
         }
-        draft.sending = true;
-        draft.error = None;
-        draft.refused = false;
-        draft
-            .suggestions
-            .update(cx, |suggestions, cx| suggestions.set_disabled(true, cx));
+        draft.set_sending(true, cx);
         cx.notify();
 
         let owner = self.target.owner.clone();
@@ -95,12 +65,7 @@ impl PullReviewItem {
                     }
                     Err(error) => {
                         if let Some(draft) = this.drafts.get_mut(&thread) {
-                            draft.sending = false;
-                            draft
-                                .suggestions
-                                .update(cx, |suggestions, cx| suggestions.set_disabled(false, cx));
-                            draft.refused = error.is_permission();
-                            draft.error = Some(format!("Not sent: {error}").into());
+                            draft.failed(&error, cx);
                         }
                     }
                 }
@@ -141,19 +106,22 @@ impl PullReviewItem {
 pub(super) fn render_thread(
     thread: &ReviewThread,
     on_its_line: bool,
-    draft: Option<&ReplyDraft>,
+    draft: Option<&Editor>,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let theme = cx.theme();
+    let lines = |line: usize| lines_label(thread.start.unwrap_or(line), line);
     let place = match thread.anchor {
         Anchor::File => Some("On the whole file".to_string()),
         Anchor::Outdated { line } => Some(match line {
-            Some(line) => format!("Outdated: was on line {line}"),
+            Some(line) => format!("Outdated: was on {}", lines(line).to_lowercase()),
             None => "Outdated".to_string(),
         }),
-        Anchor::Line { line, .. } if !on_its_line => Some(format!("On line {line}")),
-        Anchor::Line { .. } => None,
+        Anchor::Line { line, .. } if !on_its_line => {
+            Some(format!("On {}", lines(line).to_lowercase()))
+        }
+        Anchor::Line { line, .. } => Some(lines(line)),
     };
     let first = thread.first_comment_id();
     let comments = thread.comments.iter().enumerate().map(|(index, comment)| {
@@ -254,7 +222,7 @@ pub(super) fn render_thread(
 fn render_reply(
     thread: u64,
     url: String,
-    draft: Option<&ReplyDraft>,
+    draft: Option<&Editor>,
     tab: &WeakEntity<PullReviewItem>,
     cx: &mut App,
 ) -> gpui::Div {
@@ -280,99 +248,62 @@ fn render_reply(
         );
     };
 
-    let body = if draft.preview {
-        let written = draft.input.read(cx).value().to_string();
-        let written = if written.trim().is_empty() {
-            "Nothing to preview.".to_string()
-        } else {
-            written
-        };
-        div()
-            .min_h_16()
-            .text_sm()
-            .child(TextView::markdown(
-                ("review-reply-preview", thread),
-                with_emojis(&written),
-            ))
-            .into_any_element()
-    } else {
-        draft.suggestions.clone().into_any_element()
-    };
-
-    let theme = cx.theme();
     let tabs = tab.clone();
+    let body = render_editor(
+        "review-reply-view",
+        thread,
+        draft,
+        move |preview, cx| {
+            tabs.update(cx, |tab, cx| {
+                if let Some(draft) = tab.drafts.get_mut(&thread) {
+                    draft.preview = preview;
+                    cx.notify();
+                }
+            })
+            .log_err();
+        },
+        cx,
+    );
     let cancel = tab.clone();
     let send = tab.clone();
-    footer
-        .child(
-            TabBar::new(("review-reply-view", thread))
-                .with_variant(TabVariant::Underline)
-                .xsmall()
-                .selected_index(usize::from(draft.preview))
-                .child(Tab::new().label("Write"))
-                .child(Tab::new().label("Preview"))
-                .on_click(move |selected: &usize, _, cx| {
-                    let preview = *selected == 1;
-                    tabs.update(cx, |tab, cx| {
-                        if let Some(draft) = tab.drafts.get_mut(&thread) {
-                            draft.preview = preview;
-                            cx.notify();
-                        }
-                    })
-                    .log_err();
-                }),
-        )
-        .child(body)
-        .when_some(draft.error.clone(), |footer, error| {
-            footer.child(div().text_xs().text_color(theme.danger).child(error))
-        })
-        .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Button::new(("review-reply-attach", thread))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ExternalLink)
-                        .label("Attach in Browser")
-                        .tooltip("Screenshots and videos are added on github.com")
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                )
-                .when(draft.refused, |row| {
-                    row.child(
-                        Button::new(("review-reply-access", thread))
-                            .ghost()
-                            .xsmall()
-                            .label("Helm's GitHub Access")
-                            .on_click(|_, _, cx| cx.open_url(&helm_app_settings_url())),
-                    )
-                })
-                .child(div().flex_1())
-                .child(
-                    Button::new(("review-reply-cancel", thread))
-                        .ghost()
-                        .xsmall()
-                        .label("Cancel")
-                        .disabled(draft.sending)
-                        .on_click(move |_, _, cx| {
-                            cancel
-                                .update(cx, |tab, cx| {
-                                    tab.drafts.remove(&thread);
-                                    cx.notify();
-                                })
-                                .log_err();
-                        }),
-                )
-                .child(
-                    Button::new(("review-reply-send", thread))
-                        .primary()
-                        .xsmall()
-                        .label(if draft.sending { "Sending…" } else { "Send" })
-                        .disabled(draft.sending)
-                        .on_click(move |_, _, cx| {
-                            send.update(cx, |tab, cx| tab.send_reply(thread, cx))
-                                .log_err();
-                        }),
-                ),
-        )
+    footer.child(body).child(
+        h_flex()
+            .gap_2()
+            .child(
+                Button::new(("review-reply-attach", thread))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::ExternalLink)
+                    .label("Attach in Browser")
+                    .tooltip("Screenshots and videos are added on github.com")
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new(("review-reply-cancel", thread))
+                    .ghost()
+                    .xsmall()
+                    .label("Cancel")
+                    .disabled(draft.sending)
+                    .on_click(move |_, _, cx| {
+                        cancel
+                            .update(cx, |tab, cx| {
+                                tab.drafts.remove(&thread);
+                                cx.notify();
+                            })
+                            .log_err();
+                    }),
+            )
+            .child(
+                Button::new(("review-reply-send", thread))
+                    .primary()
+                    .xsmall()
+                    .label(if draft.sending { "Sending…" } else { "Send" })
+                    .disabled(draft.sending)
+                    .on_click(move |_, _, cx| {
+                        send.update(cx, |tab, cx| tab.send_reply(thread, cx))
+                            .log_err();
+                    }),
+            ),
+    )
 }

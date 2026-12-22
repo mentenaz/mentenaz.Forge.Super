@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use helm_backend::github::ReviewComment;
+use helm_backend::github::{NewReviewComment, ReviewComment};
 
 /// What a thread is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub(super) enum Anchor {
 pub(super) struct ReviewThread {
     pub(super) path: String,
     pub(super) anchor: Anchor,
+    /// The first line, for a thread about several. The anchor has the last.
+    pub(super) start: Option<usize>,
     /// The first comment and its replies, in the order given.
     pub(super) comments: Vec<ReviewComment>,
 }
@@ -29,6 +31,35 @@ impl ReviewThread {
     pub(super) fn first_comment_id(&self) -> Option<u64> {
         let comment = self.comments.first()?;
         Some(comment.in_reply_to_id.unwrap_or(comment.id))
+    }
+}
+
+/// A comment on the lines from `start` to `end`, each given as its number and
+/// whether it is in the old version of the file.
+pub(super) fn new_comment(
+    path: String,
+    start: (usize, bool),
+    end: (usize, bool),
+    body: String,
+) -> NewReviewComment {
+    let side = |old_side: bool| if old_side { "LEFT" } else { "RIGHT" };
+    // GitHub wants no start at all for a single line.
+    let several = start != end;
+    NewReviewComment {
+        path,
+        line: end.0 as u64,
+        side: side(end.1),
+        start_line: several.then_some(start.0 as u64),
+        start_side: several.then(|| side(start.1)),
+        body,
+    }
+}
+
+pub(super) fn lines_label(start: usize, end: usize) -> String {
+    if start == end {
+        format!("Line {end}")
+    } else {
+        format!("Lines {start} to {end}")
     }
 }
 
@@ -62,6 +93,15 @@ fn anchor(comment: &ReviewComment) -> Anchor {
     }
 }
 
+/// The first line of a comment on several, numbered as its anchor is.
+fn start(comment: &ReviewComment) -> Option<usize> {
+    let start = match comment.line {
+        Some(_) => comment.start_line,
+        None => comment.original_start_line,
+    };
+    start.map(|line| line as usize)
+}
+
 /// Threads in the order their first comments arrived. A reply whose thread is
 /// not in the list, as when the list was cut off, starts one of its own.
 pub(super) fn group_threads(comments: Vec<ReviewComment>) -> Vec<ReviewThread> {
@@ -79,6 +119,7 @@ pub(super) fn group_threads(comments: Vec<ReviewComment>) -> Vec<ReviewThread> {
                 threads.push(ReviewThread {
                     path: comment.path.clone(),
                     anchor: anchor(&comment),
+                    start: start(&comment),
                     comments: vec![comment],
                 });
             }
@@ -139,9 +180,40 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_on_several_lines_keeps_its_first() {
+        let threads = group_threads(vec![
+            comment(1, json!({ "start_line": 3, "line": 6 })),
+            comment(
+                2,
+                json!({ "line": null, "original_start_line": 8, "original_line": 9 }),
+            ),
+            comment(3, json!({ "line": 4 })),
+        ]);
+        let starts: Vec<_> = threads.iter().map(|thread| thread.start).collect();
+        assert_eq!(starts, [Some(3), Some(8), None]);
+    }
+
+    #[test]
     fn a_comment_on_a_file_has_no_line() {
         let threads = group_threads(vec![comment(1, json!({ "subject_type": "file" }))]);
         assert_eq!(threads[0].anchor, Anchor::File);
+    }
+
+    #[test]
+    fn a_single_line_has_no_start() {
+        let comment = new_comment("a.rs".into(), (4, false), (4, false), "Hm".into());
+        assert_eq!((comment.line, comment.side), (4, "RIGHT"));
+        assert_eq!((comment.start_line, comment.start_side), (None, None));
+    }
+
+    #[test]
+    fn several_lines_keep_the_side_of_each_end() {
+        let comment = new_comment("a.rs".into(), (7, true), (7, false), "Hm".into());
+        assert_eq!(
+            (comment.start_line, comment.start_side),
+            (Some(7), Some("LEFT"))
+        );
+        assert_eq!((comment.line, comment.side), (7, "RIGHT"));
     }
 
     #[test]

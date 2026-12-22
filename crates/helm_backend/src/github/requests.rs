@@ -12,6 +12,8 @@
 
 use serde_json::{Value, json};
 
+use super::types::{NewReviewComment, ReviewVerdict};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApiResponseFormat {
     Json,
@@ -459,6 +461,46 @@ pub fn reply_to_review_comment(
             &format!("/pulls/{number}/comments/{comment_id}/replies"),
         ),
         json!({ "body": body }),
+    )
+}
+
+/// Comments on lines of a pull request's diff. `commit` is the head the diff
+/// was read at.
+pub fn create_review_comment(
+    owner: &str,
+    name: &str,
+    number: u64,
+    commit: &str,
+    comment: &NewReviewComment,
+) -> ApiRequest {
+    let mut body = json!(comment);
+    body["commit_id"] = json!(commit);
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/pulls/{number}/comments")),
+        body,
+    )
+}
+
+/// Submits a review: a verdict, a summary and any line comments, all at once.
+pub fn create_review(
+    owner: &str,
+    name: &str,
+    number: u64,
+    commit: &str,
+    verdict: ReviewVerdict,
+    summary: &str,
+    comments: &[NewReviewComment],
+) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/pulls/{number}/reviews")),
+        json!({
+            "commit_id": commit,
+            "event": verdict.event(),
+            "body": summary,
+            "comments": comments,
+        }),
     )
 }
 
@@ -940,6 +982,59 @@ mod tests {
         assert_eq!(
             line(&decline_org_invitation("mentenaz")),
             "DELETE /user/memberships/orgs/mentenaz"
+        );
+    }
+
+    #[test]
+    fn review_requests() {
+        let mut comment = NewReviewComment {
+            path: "src/lib.rs".into(),
+            line: 9,
+            side: "RIGHT",
+            start_line: None,
+            start_side: None,
+            body: "Why?".into(),
+        };
+        let single = create_review_comment("o", "r", 7, "abc", &comment);
+        assert_eq!(line(&single), "POST /repos/o/r/pulls/7/comments");
+        assert_eq!(
+            single.body,
+            Some(json!({
+                "commit_id": "abc",
+                "path": "src/lib.rs",
+                "line": 9,
+                "side": "RIGHT",
+                "body": "Why?",
+            }))
+        );
+
+        comment.start_line = Some(4);
+        comment.start_side = Some("LEFT");
+        let review = create_review(
+            "o",
+            "r",
+            7,
+            "abc",
+            ReviewVerdict::RequestChanges,
+            "Not yet",
+            &[comment],
+        );
+        assert_eq!(line(&review), "POST /repos/o/r/pulls/7/reviews");
+        assert_eq!(
+            review.body,
+            Some(json!({
+                "commit_id": "abc",
+                "event": "REQUEST_CHANGES",
+                "body": "Not yet",
+                "comments": [{
+                    "path": "src/lib.rs",
+                    "line": 9,
+                    "side": "RIGHT",
+                    "start_line": 4,
+                    "start_side": "LEFT",
+                    "body": "Why?",
+                }],
+            }))
         );
     }
 

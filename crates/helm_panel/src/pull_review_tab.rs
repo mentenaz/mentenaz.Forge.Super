@@ -1,7 +1,8 @@
 //! The pull request review tab: the files a pull request changes, shown as one
 //! scrolling diff beside a file list, with the review comments under their
-//! lines. The one thing it writes to GitHub is a reply to a comment.
+//! lines. From it you can reply, comment on lines and submit a review.
 
+mod line_comments;
 mod replies;
 
 use std::collections::HashMap;
@@ -17,7 +18,8 @@ use gpui_component::{
 };
 use language::{Language, LanguageRegistry, Rope};
 
-use self::replies::{ReplyDraft, render_thread};
+use self::line_comments::{Editor, FinishReview, LineNote, NoteCard, render_note};
+use self::replies::render_thread;
 use super::review_threads::{Anchor, ReviewThread, group_threads};
 use super::*;
 
@@ -79,7 +81,16 @@ pub(super) struct PullReviewItem {
     /// diff is shown either way.
     comment_notice: Option<SharedString>,
     /// Replies being written, by the thread's first comment.
-    drafts: HashMap<u64, ReplyDraft>,
+    drafts: HashMap<u64, Editor>,
+    /// New comments on lines, being written or held for the review.
+    notes: Vec<LineNote>,
+    next_note: u64,
+    finish: Option<FinishReview>,
+    /// The commit the diff was read at, which new comments are pinned to.
+    head_sha: String,
+    /// Who opened the pull request, and who is signed in.
+    author: String,
+    viewer: String,
     load_state: LoadState,
     error: SharedString,
     filter: Entity<InputState>,
@@ -117,6 +128,12 @@ impl PullReviewItem {
             threads: Arc::default(),
             comment_notice: None,
             drafts: HashMap::new(),
+            notes: Vec::new(),
+            next_note: 0,
+            finish: None,
+            head_sha: String::new(),
+            author: String::new(),
+            viewer: String::new(),
             load_state: LoadState::Idle,
             error: SharedString::default(),
             filter,
@@ -141,10 +158,12 @@ impl PullReviewItem {
 
         // Replacing the task drops an earlier load that is still running.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let (patch, comments) = on_tokio(async move {
+            let (patch, comments, pull, viewer) = on_tokio(async move {
                 tokio::join!(
                     gh_get_pull_diff(&owner, &name, number, &gh_state),
                     gh_list_review_comments(&owner, &name, number, &gh_state),
+                    gh_get_pull(owner.clone(), name.clone(), number, &gh_state),
+                    gh_get_current_user(&gh_state),
                 )
             })
             .await;
@@ -177,6 +196,10 @@ impl PullReviewItem {
                 match parsed {
                     Ok((files, grammars)) => {
                         this.set_comments(comments);
+                        this.set_pull(pull);
+                        if let Ok(viewer) = viewer {
+                            this.viewer = viewer.login;
+                        }
                         this.show(files, grammars, cx);
                     }
                     Err(error) => {
@@ -203,6 +226,34 @@ impl PullReviewItem {
         }
     }
 
+    fn set_pull(&mut self, pull: Result<Pull, GhError>) {
+        match pull {
+            Ok(pull) => {
+                if self.held_count() > 0 && self.head_sha != pull.head.sha {
+                    self.comment_notice =
+                        Some("New commits: check the lines of your pending comments".into());
+                }
+                self.head_sha = pull.head.sha;
+                self.author = pull.user.map(|user| user.login).unwrap_or_default();
+            }
+            Err(error) => {
+                self.head_sha = String::new();
+                self.comment_notice = Some(format!("Cannot comment: {error}").into());
+            }
+        }
+    }
+
+    fn count_comments(&mut self) {
+        for file in &mut self.files {
+            file.comments = self
+                .threads
+                .iter()
+                .filter(|thread| thread.path == file.path.as_ref())
+                .map(|thread| thread.comments.len())
+                .sum();
+        }
+    }
+
     fn show(
         &mut self,
         files: Vec<DiffFile>,
@@ -215,14 +266,10 @@ impl PullReviewItem {
                 path: file.path().clone(),
                 additions: file.additions(),
                 deletions: file.deletions(),
-                comments: self
-                    .threads
-                    .iter()
-                    .filter(|thread| thread.path == file.path().as_ref())
-                    .map(|thread| thread.comments.len())
-                    .sum(),
+                comments: 0,
             })
             .collect();
+        self.count_comments();
         self.grammars = Arc::new(grammars);
         self.apply_highlighter(cx);
         // The highlighter is only told a file's "language", so give it the path.
@@ -289,6 +336,17 @@ impl PullReviewItem {
                     _ => DiffAnnotation::file(id, thread.path.clone()),
                 }
             })
+            .chain(self.notes.iter().map(|note| {
+                let id = ("review-note", note.id);
+                let range = &note.range;
+                let position =
+                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                if diff.has_line(&position) {
+                    DiffAnnotation::line(id, position)
+                } else {
+                    DiffAnnotation::file(id, range.path().clone())
+                }
+            }))
             .collect()
     }
 
@@ -297,11 +355,29 @@ impl PullReviewItem {
         let drafts = self.drafts.clone();
         let this = cx.weak_entity();
         let annotations = self.annotations(cx);
+        let notes: Vec<NoteCard> = self.notes.iter().map(NoteCard::new).collect();
+        let reviewing = self.held_count() > 0;
+        let adds_to = this.clone();
+        let can_comment = !self.head_sha.is_empty();
         Diff::new(&self.diff)
             .annotations(annotations)
+            .when(can_comment, |diff| {
+                diff.on_add_annotation(move |range, window, cx| {
+                    let range = range.clone();
+                    adds_to
+                        .update(cx, |tab, cx| tab.add_note(range, window, cx))
+                        .log_err();
+                })
+            })
             .render_annotation(move |annotation, _, cx| {
-                // The index is the one `annotations` gave the thread.
+                // The number is the one `annotations` gave the thread or note.
                 let thread = match annotation.id() {
+                    gpui::ElementId::NamedInteger(name, number) if name == "review-note" => {
+                        return match notes.iter().find(|note| note.id == *number) {
+                            Some(note) => render_note(note, reviewing, &this, cx),
+                            None => div().into_any_element(),
+                        };
+                    }
                     gpui::ElementId::NamedInteger(_, index) => threads.get(*index as usize),
                     _ => None,
                 };
@@ -431,6 +507,21 @@ impl PullReviewItem {
                         this.diff.update(cx, |diff, cx| diff.next_change(cx));
                     })),
             )
+            .when(!self.head_sha.is_empty(), |header| {
+                let held = self.held_count();
+                header.child(
+                    Button::new("pr-review-finish")
+                        .primary()
+                        .xsmall()
+                        .label(match held {
+                            0 => "Finish review".to_string(),
+                            count => format!("Finish review ({count})"),
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_finish(window, cx)),
+                        ),
+                )
+            })
             .child(
                 Button::new("pr-review-refresh")
                     .ghost()
@@ -584,6 +675,7 @@ impl Render for PullReviewItem {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
             .child(self.render_header(cx))
+            .children(self.render_finish(cx))
             .child(div().flex_1().min_h_0().child(self.render_body(cx)))
     }
 }
