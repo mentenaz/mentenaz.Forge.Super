@@ -22,7 +22,7 @@ use super::types::{
     PackageVersion, Pull, Readme,
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
-    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit,
+    TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1639,6 +1639,110 @@ pub async fn gh_set_pull_draft(pull: &str, draft: bool, state: &GhState) -> Resu
         "mark it ready for review"
     };
     graphql_failure(answer.errors, doing).map_or(Ok(()), Err)
+}
+
+/// Runs the failed jobs of a workflow run again.
+pub async fn gh_rerun_failed_jobs(
+    owner: &str,
+    repo: &str,
+    run: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::rerun_failed_jobs(owner, repo, run)).await
+}
+
+/// Brings a pull request's branch up to date with its base.
+pub async fn gh_update_pull_branch(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    head: &str,
+    state: &GhState,
+) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
+        .await
+        .map(|_| ())
+}
+
+/// The labels and assignees of an issue or pull request.
+pub async fn gh_get_issue_meta(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<IssueMeta, GhError> {
+    fetch(state, requests::issue(owner, repo, number)).await
+}
+
+/// The names of a repository's labels.
+pub async fn gh_list_labels(
+    owner: &str,
+    repo: &str,
+    state: &GhState,
+) -> Result<Vec<String>, GhError> {
+    let labels: Vec<GhListLabel> = fetch(state, requests::repo_labels(owner, repo)).await?;
+    Ok(labels.into_iter().map(|label| label.name).collect())
+}
+
+/// The logins that can be assigned.
+pub async fn gh_list_assignees(
+    owner: &str,
+    repo: &str,
+    state: &GhState,
+) -> Result<Vec<String>, GhError> {
+    let people: Vec<GhListUser> = fetch(state, requests::repo_assignees(owner, repo)).await?;
+    Ok(people.into_iter().map(|person| person.login).collect())
+}
+
+/// Sends a label or assignee change.
+pub async fn gh_change_issue(request: requests::ApiRequest, state: &GhState) -> Result<(), GhError> {
+    fetch::<serde_json::Value>(state, request).await.map(|_| ())
+}
+
+#[derive(Deserialize)]
+struct Reaction {
+    id: u64,
+    user: Option<GhListUser>,
+}
+
+/// Adds `login`'s reaction to a comment, or takes it off if it is there.
+/// `token` must be that account's.
+pub async fn gh_toggle_reaction(
+    owner: &str,
+    repo: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+    login: &str,
+    state: &GhState,
+) -> Result<(), GhError> {
+    let found: Vec<Reaction> = fetch(
+        state,
+        requests::reactions(owner, repo, on_line, comment, content),
+    )
+    .await?;
+    let own = found.iter().find(|reaction| {
+        reaction
+            .user
+            .as_ref()
+            .is_some_and(|user| user.login.eq_ignore_ascii_case(login))
+    });
+    match own {
+        Some(reaction) => {
+            let id = reaction.id;
+            perform(
+                state,
+                requests::remove_reaction(owner, repo, on_line, comment, id),
+            )
+            .await
+        }
+        None => fetch::<serde_json::Value>(
+            state,
+            requests::add_reaction(owner, repo, on_line, comment, content),
+        )
+        .await
+        .map(|_| ()),
+    }
 }
 
 /// Submits a review. See [`requests::create_review`].

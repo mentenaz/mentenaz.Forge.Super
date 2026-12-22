@@ -58,6 +58,7 @@ impl HelmPanel {
         self.navigate_to(HelmScreen::IssueDetail, cx);
         self.reset_comment_box();
         self.load_detail_comments(number, cx);
+        self.load_item_meta(number, cx);
     }
 
     /// Starts the new-comment box empty for the item just opened. A draft
@@ -445,13 +446,7 @@ impl HelmPanel {
                             .text_color(foreground)
                             .child(issue.title.clone()),
                     )
-                    .when(!issue.labels.is_empty(), |col| {
-                        col.child(
-                            h_flex().flex_wrap().gap_1().children(
-                                issue.labels.iter().map(|label| chip(label.name.clone())),
-                            ),
-                        )
-                    }),
+                    .child(self.render_item_meta(number, cx))
             )
             .child(Separator::horizontal())
             .child(

@@ -641,6 +641,115 @@ pub fn pull_commits(owner: &str, name: &str, number: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/pulls/{number}/commits")))
 }
 
+/// Runs the failed jobs of a finished workflow run again, and those that
+/// depend on them.
+pub fn rerun_failed_jobs(owner: &str, name: &str, run: u64) -> ApiRequest {
+    ApiRequest {
+        method: "POST",
+        path: repo_path(owner, name, &format!("/actions/runs/{run}/rerun-failed-jobs")),
+        body: None,
+        accept: ApiResponseFormat::Json,
+        rate_limit_resource: "core",
+    }
+}
+
+/// Merges the base branch into a pull request's branch. GitHub refuses if the
+/// branch has moved on from `head`.
+pub fn update_pull_branch(owner: &str, name: &str, number: u64, head: &str) -> ApiRequest {
+    with_body(
+        "PUT",
+        repo_path(owner, name, &format!("/pulls/{number}/update-branch")),
+        json!({ "expected_head_sha": head }),
+    )
+}
+
+/// An issue, or a pull request read as one.
+pub fn issue(owner: &str, name: &str, number: u64) -> ApiRequest {
+    get(repo_path(owner, name, &format!("/issues/{number}")))
+}
+
+/// The labels a repository has.
+pub fn repo_labels(owner: &str, name: &str) -> ApiRequest {
+    get(repo_path(owner, name, "/labels?per_page=100"))
+}
+
+/// The accounts that can be assigned in a repository.
+pub fn repo_assignees(owner: &str, name: &str) -> ApiRequest {
+    get(repo_path(owner, name, "/assignees?per_page=100"))
+}
+
+/// Puts a label on an issue or pull request, or takes it off.
+pub fn set_label(owner: &str, name: &str, number: u64, label: &str, on: bool) -> ApiRequest {
+    let labels = format!("/issues/{number}/labels");
+    if on {
+        with_body(
+            "POST",
+            repo_path(owner, name, &labels),
+            json!({ "labels": [label] }),
+        )
+    } else {
+        delete(repo_path(owner, name, &format!("{labels}/{}", seg(label))))
+    }
+}
+
+/// Assigns an account to an issue or pull request, or unassigns it.
+pub fn set_assignee(owner: &str, name: &str, number: u64, login: &str, on: bool) -> ApiRequest {
+    with_body(
+        if on { "POST" } else { "DELETE" },
+        repo_path(owner, name, &format!("/issues/{number}/assignees")),
+        json!({ "assignees": [login] }),
+    )
+}
+
+/// Where a comment's reactions are: `issues` comments are those of the
+/// conversation, the others are on lines of a diff.
+fn reactions_path(owner: &str, name: &str, on_line: bool, comment: u64) -> String {
+    let kind = if on_line { "pulls" } else { "issues" };
+    repo_path(owner, name, &format!("/{kind}/comments/{comment}/reactions"))
+}
+
+/// Who reacted to a comment with `content`.
+pub fn reactions(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+) -> ApiRequest {
+    get(format!(
+        "{}?content={}&per_page=100",
+        reactions_path(owner, name, on_line, comment),
+        seg(content)
+    ))
+}
+
+pub fn add_reaction(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    content: &str,
+) -> ApiRequest {
+    with_body(
+        "POST",
+        reactions_path(owner, name, on_line, comment),
+        json!({ "content": content }),
+    )
+}
+
+pub fn remove_reaction(
+    owner: &str,
+    name: &str,
+    on_line: bool,
+    comment: u64,
+    reaction: u64,
+) -> ApiRequest {
+    delete(format!(
+        "{}/{reaction}",
+        reactions_path(owner, name, on_line, comment)
+    ))
+}
+
 /// Comments on lines of a pull request's diff. `commit` is the head the diff
 /// was read at.
 pub fn create_review_comment(
@@ -999,6 +1108,47 @@ mod tests {
             assert_eq!(body["variables"]["pull"], "P1");
             assert!(body["query"].as_str().unwrap().contains(mutation));
         }
+    }
+
+    #[test]
+    fn rerun_request() {
+        assert_eq!(
+            line(&rerun_failed_jobs("o", "r", 9)),
+            "POST /repos/o/r/actions/runs/9/rerun-failed-jobs"
+        );
+    }
+
+    #[test]
+    fn update_branch_request() {
+        let request = update_pull_branch("o", "r", 7, "abc");
+        assert_eq!(line(&request), "PUT /repos/o/r/pulls/7/update-branch");
+        assert_eq!(request.body, Some(json!({ "expected_head_sha": "abc" })));
+    }
+
+    #[test]
+    fn label_and_assignee_requests() {
+        assert_eq!(
+            line(&set_label("o", "r", 7, "good first issue", false)),
+            "DELETE /repos/o/r/issues/7/labels/good%20first%20issue"
+        );
+        let add = set_label("o", "r", 7, "bug", true);
+        assert_eq!(line(&add), "POST /repos/o/r/issues/7/labels");
+        assert_eq!(add.body, Some(json!({ "labels": ["bug"] })));
+        let off = set_assignee("o", "r", 7, "ana", false);
+        assert_eq!(line(&off), "DELETE /repos/o/r/issues/7/assignees");
+        assert_eq!(off.body, Some(json!({ "assignees": ["ana"] })));
+    }
+
+    #[test]
+    fn reaction_requests() {
+        assert_eq!(
+            line(&reactions("o", "r", false, 5, "+1")),
+            "GET /repos/o/r/issues/comments/5/reactions?content=%2B1&per_page=100"
+        );
+        assert_eq!(
+            line(&remove_reaction("o", "r", true, 5, 9)),
+            "DELETE /repos/o/r/pulls/comments/5/reactions/9"
+        );
     }
 
     #[test]

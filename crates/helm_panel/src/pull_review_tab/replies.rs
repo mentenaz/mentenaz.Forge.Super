@@ -3,12 +3,14 @@
 use super::super::review_threads::{lines_label, quote};
 use super::line_comments::{Editor, render_editor};
 use super::*;
+use crate::reactions::{Choice, render_reactions};
 use gpui::WeakEntity;
 
 /// What the signed-in account may change on a card: its own comments.
 pub(super) struct Own<'a> {
     pub(super) viewer: &'a str,
     pub(super) edits: &'a HashMap<u64, Editor>,
+    pub(super) picking: Option<u64>,
 }
 
 /// Where a thread stands, for its card.
@@ -254,6 +256,31 @@ impl PullReviewItem {
 /// says whether it is shown under the line it is about, or has to say where
 /// that was.
 #[allow(clippy::too_many_arguments)]
+/// The reactions under a comment on a line.
+fn reaction_bar(
+    comment: &ReviewComment,
+    picking: Option<u64>,
+    tab: &WeakEntity<PullReviewItem>,
+) -> gpui::Div {
+    let id = comment.id;
+    let tab = tab.clone();
+    render_reactions(
+        id,
+        &comment.reactions,
+        picking == Some(id),
+        move |choice, cx| {
+            tab.update(cx, |tab, cx| match choice {
+                Choice::Pick => {
+                    tab.reaction_picking = (tab.reaction_picking != Some(id)).then_some(id);
+                    cx.notify();
+                }
+                Choice::Toggle(content) => tab.toggle_reaction(id, content, cx),
+            })
+            .log_err();
+        },
+    )
+}
+
 pub(super) fn render_thread(
     thread: &ReviewThread,
     on_its_line: bool,
@@ -301,6 +328,7 @@ pub(super) fn render_thread(
         };
         let written = body.clone();
         let (edit, delete) = (tab.clone(), tab.clone());
+        let reacting = reaction_bar(comment, own.picking, tab);
         let tab = tab.clone();
         let theme = cx.theme();
         v_flex()
@@ -365,6 +393,7 @@ pub(super) fn render_thread(
                     ),
             )
             .child(shown)
+            .child(reacting)
     });
     let comments: Vec<_> = comments.collect();
     let count = comments.len();

@@ -126,9 +126,13 @@ impl HelmPanel {
         self.navigate_to(HelmScreen::PrDetail, cx);
         self.reset_comment_box();
         self.pr_checks.clear();
+        self.check_rerun = Default::default();
+        self.checkout = Default::default();
+        self.branch_update = Default::default();
         self.pr_reviews.clear();
         self.reviewers = Default::default();
         self.commits_of_pr = Default::default();
+        self.load_item_meta(number, cx);
         self.draft_error = None;
         self.fetch_pr_commits(number, false, cx);
         self.pr_reviews_error = None;
@@ -665,6 +669,8 @@ impl HelmPanel {
                                 })),
                         ),
                     )
+                    .child(self.render_checkout(cx))
+                    .when(open, |col| col.children(self.render_branch_update(cx)))
                     .when(open, |col| {
                         let draft = pr.draft;
                         col.child(
@@ -776,7 +782,15 @@ impl HelmPanel {
                     .when(open, |col| col.child(self.render_merge_status(&pr, cx))),
             )
             .child(Separator::horizontal())
-            .child(div().p_3().child(self.render_checks(cx)))
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_2()
+                    .child(self.render_checks(cx))
+                    .children(self.render_check_rerun(cx)),
+            )
+            .child(Separator::horizontal())
+            .child(div().p_3().child(self.render_item_meta(pr.number, cx)))
             .child(Separator::horizontal())
             .when(open, |column| {
                 column

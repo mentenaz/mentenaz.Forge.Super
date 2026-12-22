@@ -634,6 +634,15 @@ pub struct GhListLabel {
     pub name: String,
 }
 
+/// The labels and assignees of an issue or a pull request.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct IssueMeta {
+    #[serde(default)]
+    pub labels: Vec<GhListLabel>,
+    #[serde(default)]
+    pub assignees: Vec<GhListUser>,
+}
+
 /// One item from `/repos/{owner}/{repo}/issues`. Issues and PRs share that
 /// endpoint — a non-null `pull_request` marks an item as a PR, which the
 /// Issues tab filters out (the PRs tab uses `/pulls` directly instead).
@@ -669,6 +678,15 @@ pub struct PullRef {
     pub r#ref: String,
     #[serde(default)]
     pub sha: String,
+    /// The repository the branch is in; `None` once a fork is deleted.
+    #[serde(default)]
+    pub repo: Option<PullRefRepo>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PullRefRepo {
+    #[serde(default)]
+    pub full_name: String,
 }
 
 /// One item from `/repos/{owner}/{repo}/pulls`.
@@ -767,6 +785,29 @@ pub struct Comment {
     pub created_at: String,
     #[serde(default)]
     pub html_url: String,
+    #[serde(default)]
+    pub reactions: Reactions,
+}
+
+/// How many of each reaction a comment has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reactions {
+    #[serde(rename = "+1", default)]
+    pub plus_one: u64,
+    #[serde(rename = "-1", default)]
+    pub minus_one: u64,
+    #[serde(default)]
+    pub laugh: u64,
+    #[serde(default)]
+    pub hooray: u64,
+    #[serde(default)]
+    pub confused: u64,
+    #[serde(default)]
+    pub heart: u64,
+    #[serde(default)]
+    pub rocket: u64,
+    #[serde(default)]
+    pub eyes: u64,
 }
 
 /// One comment on a line of a pull request's diff —
@@ -783,6 +824,8 @@ pub struct ReviewComment {
     pub created_at: String,
     #[serde(default)]
     pub html_url: String,
+    #[serde(default)]
+    pub reactions: Reactions,
     /// The file commented on.
     pub path: String,
     /// The line in the diff as it is now. `None` once later commits moved the
