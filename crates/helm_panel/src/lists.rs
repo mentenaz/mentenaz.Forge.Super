@@ -121,6 +121,24 @@ pub(super) fn collaborators_list(window: &mut Window, cx: &mut Context<HelmPanel
     )
 }
 
+pub(super) fn inbox_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> ListView {
+    ListView::sectioned(
+        Vec::new(),
+        |panel, _| panel.inbox.shown().items.len(),
+        |panel, ix, cx| {
+            let item = panel.inbox.shown().items.get(ix.row)?;
+            Some(inbox::inbox_row(ix.row, item, panel.inbox.shows_author(), cx))
+        },
+        |this, ix, _, cx| {
+            if let Some(item) = this.inbox.shown().items.get(ix.row).cloned() {
+                this.open_inbox_item(item, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
+
 pub(super) fn issues_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> ListView {
     ListView::new(
         |panel| &panel.issues,

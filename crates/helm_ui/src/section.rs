@@ -47,8 +47,9 @@ fn split_error<V, E: LoadError>(result: Result<V, E>) -> (Result<V, String>, Opt
 
 use crate::HelmView;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoadState {
+    #[default]
     Idle,
     Loading,
     Error,

@@ -8,6 +8,9 @@ use super::*;
 pub(super) enum HelmScreen {
     Auth,
     Menu,
+    /// What is waiting on the account across repositories, reached from the
+    /// home page. See `inbox.rs`.
+    Inbox,
     Profile,
     OrgList,
     OrgDetail,

@@ -23,6 +23,7 @@ use super::types::{
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
     TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
+    Inbox, InboxMatches,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1662,6 +1663,30 @@ pub async fn gh_update_pull_branch(
     fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
         .await
         .map(|_| ())
+}
+
+/// The signed-in account's open review requests, assignments and pull
+/// requests.
+pub async fn gh_get_inbox(state: &GhState) -> Result<Inbox, GhError> {
+    let search = |query| fetch::<InboxMatches>(state, requests::inbox_search(query));
+    // Assigned issues and pull requests are asked for apart: GitHub's search
+    // turns some tokens away unless a query names one kind.
+    let (review_requested, mut assigned, assigned_issues, yours) = futures::try_join!(
+        search("is:pr review-requested:@me"),
+        search("is:pr assignee:@me"),
+        search("is:issue assignee:@me"),
+        search("is:pr author:@me"),
+    )?;
+    assigned.total_count += assigned_issues.total_count;
+    assigned.items.extend(assigned_issues.items);
+    assigned
+        .items
+        .sort_by(|a, b| b.issue.updated_at.cmp(&a.issue.updated_at));
+    Ok(Inbox {
+        review_requested,
+        assigned,
+        yours,
+    })
 }
 
 /// The labels and assignees of an issue or pull request.

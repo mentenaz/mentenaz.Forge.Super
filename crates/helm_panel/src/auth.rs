@@ -191,6 +191,7 @@ impl HelmPanel {
                 self.error_msg.clear();
                 self.screen = HelmScreen::Menu;
                 self.load_repo_invitations(cx);
+                self.load_inbox(true, cx);
                 self.check_repo_access(false, cx);
                 self.offer_review_account(cx);
                 // An action that was bounced here for a missing scope: put

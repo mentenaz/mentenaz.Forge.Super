@@ -19,6 +19,7 @@ mod collaborators;
 mod commit_identity;
 mod gh_cli_import;
 mod helm_panel_settings;
+mod inbox;
 mod insights;
 mod invitations;
 mod issues;
@@ -444,6 +445,8 @@ pub struct HelmPanel {
     checkout: pull_checkout::Checkout,
     branch_update: pull_update::BranchUpdate,
     item_meta: item_meta::ItemMeta,
+    inbox: inbox::Inbox,
+    inbox_list: ListView,
     /// The comment whose reaction choices are showing.
     reaction_picking: Option<u64>,
     pr_reviews: Vec<PullReview>,
@@ -650,6 +653,8 @@ impl HelmPanel {
                 checkout: Default::default(),
                 branch_update: Default::default(),
                 item_meta: Default::default(),
+                inbox: Default::default(),
+                inbox_list: lists::inbox_list(window, cx),
                 reaction_picking: None,
                 pr_reviews: Vec::new(),
                 reviewers: Default::default(),
@@ -915,6 +920,7 @@ impl Render for HelmPanel {
                     .child(match self.screen {
                         HelmScreen::Auth => self.render_auth(cx).into_any_element(),
                         HelmScreen::Menu => self.render_menu(cx).into_any_element(),
+                        HelmScreen::Inbox => self.render_inbox(cx).into_any_element(),
                         HelmScreen::Profile => self.render_profile(cx).into_any_element(),
                         HelmScreen::OrgList => self.render_org_list(cx).into_any_element(),
                         HelmScreen::OrgDetail => self.render_org_detail(cx).into_any_element(),

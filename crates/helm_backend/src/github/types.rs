@@ -669,6 +669,53 @@ pub struct Issue {
     pub pull_request: Option<serde_json::Value>,
 }
 
+/// One result of GitHub's search over issues and pull requests, which spans
+/// repositories.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InboxItem {
+    #[serde(flatten)]
+    pub issue: Issue,
+    /// The API address of the repository it belongs to.
+    #[serde(default)]
+    pub repository_url: String,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+impl InboxItem {
+    /// The owner and name of the repository it belongs to.
+    pub fn repository(&self) -> Option<(&str, &str)> {
+        let mut parts = self.repository_url.rsplit('/');
+        let name = parts.next().filter(|part| !part.is_empty())?;
+        let owner = parts.next().filter(|part| !part.is_empty())?;
+        Some((owner, name))
+    }
+
+    pub fn is_pull(&self) -> bool {
+        self.issue.pull_request.is_some()
+    }
+}
+
+/// A page of search results, and how many there are in all.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct InboxMatches {
+    #[serde(default)]
+    pub total_count: u64,
+    #[serde(default)]
+    pub items: Vec<InboxItem>,
+}
+
+/// What is open and waiting on the signed-in account.
+#[derive(Clone, Debug, Default)]
+pub struct Inbox {
+    /// Pull requests whose review has been asked of them, or of their team.
+    pub review_requested: InboxMatches,
+    /// Issues and pull requests assigned to them.
+    pub assigned: InboxMatches,
+    /// Their own open pull requests.
+    pub yours: InboxMatches,
+}
+
 /// `head`/`base` branch info on a pull request.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PullRef {
