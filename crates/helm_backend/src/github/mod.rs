@@ -16,6 +16,7 @@ mod api;
 mod cache;
 mod clone;
 mod error;
+mod inbox;
 mod gh_cli;
 mod oauth;
 mod paging;
@@ -46,12 +47,12 @@ pub use api::{
     gh_list_review_threads, gh_set_thread_resolved, gh_update_review_comment,
     gh_delete_review_comment, gh_update_issue_comment, gh_delete_issue_comment, ViewedFiles,
     gh_list_viewed_files, gh_set_file_viewed, gh_set_review_request, gh_list_pull_commits, gh_set_pull_draft, gh_rerun_failed_jobs, gh_update_pull_branch, gh_get_issue_meta, gh_list_labels, gh_list_assignees, gh_change_issue, gh_toggle_reaction,
-    gh_get_inbox,
 };
 pub use cache::{CachedResponse, MAX_CACHED_RESPONSES, RateLimit, ResponseCache};
 pub use clone::{
     CloneCancelSignal, CloneCanceller, CloneFailure, clone_canceller, clone_repo, git_auth_config,
 };
+pub use inbox::gh_get_inbox;
 pub use error::{ErrorLink, GhError, RawResponse, interpret, interpret_empty, rate_limit_message};
 pub use gh_cli::{
     GhCliAccount, GhCliSignInCancelSignal, GhCliSignInCanceller, GhCliSignInFailure, GhCliSignedIn,
@@ -69,7 +70,7 @@ pub use types::{
     CommitDetail, CommitFile, CommitSummary, CompareFile, CompareResult, Deployment,
     FileClassification, GhState, GitHubUser, GitHubUserDetail, Issue, MAX_CONCURRENT_REQUESTS,
     MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TEXT_BYTES, MergeResult, OrgDetail, OrgInvitation, OrgMember, Package,
-    PackageVersion, Pull, PullRef, PullRefRepo, Inbox, InboxItem, InboxMatches, IssueMeta, Reactions, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
+    PackageVersion, Pull, PullRef, PullRefRepo, Inbox, InboxChecks, InboxItem, InboxMatches, InboxPull, InboxReview, IssueMeta, Reactions, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
     RepoPermissions, RepoRef, RepoTraffic, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchCodeMatchFragment, SearchRepoResult, Tag, TreeEntry, TreeEntryKind, TreeLoadResult,
     TreeNode, WorkflowJob, WorkflowRun, build_tree, classify_file, classify_ref_movement,

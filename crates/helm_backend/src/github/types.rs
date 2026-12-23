@@ -669,39 +669,70 @@ pub struct Issue {
     pub pull_request: Option<serde_json::Value>,
 }
 
-/// One result of GitHub's search over issues and pull requests, which spans
-/// repositories.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// An open issue or pull request in the inbox, which spans repositories.
+#[derive(Clone, Debug)]
 pub struct InboxItem {
-    #[serde(flatten)]
+    /// `owner/name`.
+    pub repository: String,
     pub issue: Issue,
-    /// The API address of the repository it belongs to.
-    #[serde(default)]
-    pub repository_url: String,
-    #[serde(default)]
-    pub draft: bool,
+    /// Each label's name and its colour, as six hex digits.
+    pub labels: Vec<(String, String)>,
+    pub assignees: Vec<String>,
+    pub milestone: Option<String>,
+    /// What only a pull request has; `None` for an issue.
+    pub pull: Option<InboxPull>,
 }
 
 impl InboxItem {
     /// The owner and name of the repository it belongs to.
     pub fn repository(&self) -> Option<(&str, &str)> {
-        let mut parts = self.repository_url.rsplit('/');
-        let name = parts.next().filter(|part| !part.is_empty())?;
-        let owner = parts.next().filter(|part| !part.is_empty())?;
-        Some((owner, name))
+        self.repository.split_once('/')
     }
 
     pub fn is_pull(&self) -> bool {
-        self.issue.pull_request.is_some()
+        self.pull.is_some()
     }
 }
 
-/// A page of search results, and how many there are in all.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// Where an open pull request stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InboxPull {
+    pub draft: bool,
+    pub head: String,
+    pub base: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub files: u64,
+    /// `None` when nothing checks it.
+    pub checks: Option<InboxChecks>,
+    pub review: Option<InboxReview>,
+    /// It cannot be merged as it is. GitHub works this out on request, so a
+    /// conflict can take until the next refresh to show.
+    pub conflicts: bool,
+    /// Review threads nobody has resolved, out of the first fifty.
+    pub open_threads: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InboxChecks {
+    Passing,
+    Failing,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InboxReview {
+    Approved,
+    ChangesRequested,
+    /// The repository wants a review it has not had.
+    Required,
+}
+
+/// A part of the inbox: the most recently updated items, and how many there
+/// are in all.
+#[derive(Clone, Debug, Default)]
 pub struct InboxMatches {
-    #[serde(default)]
     pub total_count: u64,
-    #[serde(default)]
     pub items: Vec<InboxItem>,
 }
 

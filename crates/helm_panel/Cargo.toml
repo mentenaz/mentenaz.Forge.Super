@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+chrono = { workspace = true, features = ["clock"] }
 db.workspace = true
 emojis.workspace = true
 forge_trust.workspace = true

@@ -127,7 +127,7 @@ pub(super) fn inbox_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> Li
         |panel, _| panel.inbox.shown().items.len(),
         |panel, ix, cx| {
             let item = panel.inbox.shown().items.get(ix.row)?;
-            Some(inbox::inbox_row(ix.row, item, panel.inbox.shows_author(), cx))
+            Some(inbox_card::inbox_card(ix.row, item, panel.inbox.tab(), cx))
         },
         |this, ix, _, cx| {
             if let Some(item) = this.inbox.shown().items.get(ix.row).cloned() {

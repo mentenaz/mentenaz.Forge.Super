@@ -210,7 +210,7 @@ mutation($thread: ID!) {
   unresolveReviewThread(input: {threadId: $thread}) { thread { id } }
 }";
 
-fn graphql(query: &str, variables: Value) -> ApiRequest {
+pub(super) fn graphql(query: &str, variables: Value) -> ApiRequest {
     ApiRequest {
         rate_limit_resource: "graphql",
         ..with_body(
@@ -464,17 +464,6 @@ pub fn search_repositories(query: &str, page: u32, per_page: u32) -> ApiRequest 
     );
     r.rate_limit_resource = "search";
     r
-}
-
-/// Search open issues and pull requests in every repository the account can
-/// see, the most recently updated first. `query` says whose.
-pub fn inbox_search(query: &str) -> ApiRequest {
-    let mut request = get(format!(
-        "/search/issues?q={}&sort=updated&order=desc&per_page=50",
-        urlencoding::encode(&format!("is:open archived:false {query}"))
-    ));
-    request.rate_limit_resource = "search";
-    request
 }
 
 /// Search the contents of GitHub code, returning match positions. The caller
@@ -1064,41 +1053,6 @@ mod tests {
         assert_eq!(body["variables"]["query"], "login \"fix\"");
         assert_eq!(body["variables"]["first"], 50);
         assert!(body["query"].as_str().unwrap().contains("refs/heads/"));
-    }
-
-    #[test]
-    fn an_inbox_search_asks_for_open_items_in_any_repository() {
-        let request = inbox_search("is:pr review-requested:@me");
-        assert_eq!(
-            line(&request),
-            "GET /search/issues?q=is%3Aopen%20archived%3Afalse%20is%3Apr%20\
-             review-requested%3A%40me&sort=updated&order=desc&per_page=50"
-        );
-        assert_eq!(request.rate_limit_resource, "search");
-    }
-
-    #[test]
-    fn an_inbox_result_knows_its_repository_and_kind() {
-        let matches: crate::github::InboxMatches = serde_json::from_value(serde_json::json!({
-            "total_count": 2,
-            "items": [
-                {
-                    "number": 3,
-                    "title": "Fix",
-                    "state": "open",
-                    "draft": true,
-                    "repository_url": "https://api.github.com/repos/me/tool",
-                    "pull_request": { "url": "x" }
-                },
-                { "number": 4, "title": "Bug", "state": "open" }
-            ]
-        }))
-        .unwrap();
-        let pull = &matches.items[0];
-        assert_eq!(pull.repository(), Some(("me", "tool")));
-        assert!(pull.is_pull() && pull.draft);
-        assert_eq!(matches.items[1].repository(), None);
-        assert!(!matches.items[1].is_pull());
     }
 
     #[test]

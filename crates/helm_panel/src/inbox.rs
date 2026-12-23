@@ -1,10 +1,7 @@
 //! What is waiting on the account, across every repository: reviews asked of
 //! it, what is assigned to it, and its own open pull requests.
 
-use gpui_component::{
-    list::ListItem,
-    tab::{Tab, TabBar, TabVariant},
-};
+use gpui_component::tab::{Tab, TabBar, TabVariant};
 use helm_backend::github::{Inbox as GhInbox, InboxItem, InboxMatches, gh_get_inbox, gh_get_repo};
 
 use super::*;
@@ -44,9 +41,13 @@ impl Inbox {
         }
     }
 
-    /// Whether rows on this tab say who opened them: not on "Yours".
-    pub(super) fn shows_author(&self) -> bool {
-        self.tab != 2
+    /// Which of the tabs is showing, which decides what a card leads with.
+    pub(super) fn tab(&self) -> inbox_card::Shown {
+        match self.tab {
+            0 => inbox_card::Shown::ToReview,
+            1 => inbox_card::Shown::Assigned,
+            _ => inbox_card::Shown::Yours,
+        }
     }
 
     pub(super) fn shown(&self) -> &InboxMatches {
@@ -84,76 +85,6 @@ fn summary(to_review: u64, assigned: u64, yours: u64) -> String {
     } else {
         parts.join(" · ")
     }
-}
-
-/// `show_author` is off where every item is the account's own.
-pub(super) fn inbox_row(ix: usize, item: &InboxItem, show_author: bool, cx: &App) -> ListItem {
-    let muted_foreground = cx.theme().muted_foreground;
-    let foreground = cx.theme().foreground;
-    let repository = item
-        .repository()
-        .map(|(owner, name)| format!("{owner}/{name}"))
-        .unwrap_or_default();
-    let author = item
-        .issue
-        .user
-        .as_ref()
-        .filter(|_| show_author)
-        .map(|user| format!(" · by {}", user.login))
-        .unwrap_or_default();
-    let detail = format!(
-        "{repository} #{}{author} · {}",
-        item.issue.number,
-        short_date(&item.issue.updated_at),
-    );
-    let draft = item.draft;
-    // The editor's own icons: the library ships none for a pull request.
-    let kind = if item.is_pull() {
-        "icons/pull_request.svg"
-    } else {
-        "icons/circle.svg"
-    };
-    ListItem::new(("helm-inbox", ix))
-        .child(
-            // Held to the row's width, so a long title is cut short instead
-            // of pushing the arrow out of line.
-            v_flex()
-                .gap_0p5()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(foreground)
-                        .child(item.issue.title.clone()),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(muted_foreground)
-                        .child(Icon::empty().path(kind).flex_none().xsmall())
-                        .child(div().min_w_0().truncate().child(detail)),
-                ),
-        )
-        .suffix(move |_, _| {
-            h_flex()
-                .items_center()
-                .gap_2()
-                .when(draft, |row| {
-                    row.child(Pill::secondary().xsmall().rounded_full().child("Draft"))
-                })
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .xsmall()
-                        .text_color(muted_foreground),
-                )
-        })
 }
 
 impl HelmPanel {

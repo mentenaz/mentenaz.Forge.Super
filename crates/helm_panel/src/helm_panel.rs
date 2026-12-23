@@ -20,6 +20,7 @@ mod commit_identity;
 mod gh_cli_import;
 mod helm_panel_settings;
 mod inbox;
+mod inbox_card;
 mod insights;
 mod invitations;
 mod issues;
