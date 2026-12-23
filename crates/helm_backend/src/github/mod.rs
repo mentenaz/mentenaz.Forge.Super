@@ -53,6 +53,9 @@ pub use clone::{
     CloneCancelSignal, CloneCanceller, CloneFailure, clone_canceller, clone_repo, git_auth_config,
 };
 pub use inbox::gh_get_inbox;
+pub use api::{
+    gh_get_issue, gh_get_notifications, gh_mark_all_notifications_read, gh_mark_notification_read,
+};
 pub use error::{ErrorLink, GhError, RawResponse, interpret, interpret_empty, rate_limit_message};
 pub use gh_cli::{
     GhCliAccount, GhCliSignInCancelSignal, GhCliSignInCanceller, GhCliSignInFailure, GhCliSignedIn,
@@ -70,7 +73,7 @@ pub use types::{
     CommitDetail, CommitFile, CommitSummary, CompareFile, CompareResult, Deployment,
     FileClassification, GhState, GitHubUser, GitHubUserDetail, Issue, MAX_CONCURRENT_REQUESTS,
     MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TEXT_BYTES, MergeResult, OrgDetail, OrgInvitation, OrgMember, Package,
-    PackageVersion, Pull, PullRef, PullRefRepo, Inbox, InboxChecks, InboxItem, InboxMatches, InboxPull, InboxReview, IssueMeta, Reactions, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
+    PackageVersion, Pull, PullRef, PullRefRepo, GhNotification, NotificationSubject, Inbox, InboxChecks, InboxItem, InboxMatches, InboxPull, InboxReview, IssueMeta, Reactions, Readme, RefMovement, Release, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GitCommitInfo, GitSignature, Repo, RepoInvitation, RepoPermission,
     RepoPermissions, RepoRef, RepoTraffic, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchCodeMatchFragment, SearchRepoResult, Tag, TreeEntry, TreeEntryKind, TreeLoadResult,
     TreeNode, WorkflowJob, WorkflowRun, build_tree, classify_file, classify_ref_movement,

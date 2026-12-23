@@ -21,6 +21,7 @@ mod gh_cli_import;
 mod helm_panel_settings;
 mod inbox;
 mod inbox_card;
+mod inbox_notifications;
 mod insights;
 mod invitations;
 mod issues;

@@ -23,6 +23,7 @@ use super::types::{
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
     TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
+    GhNotification,
 };
 
 /// The access token, or the error a request without one would get.
@@ -1662,6 +1663,28 @@ pub async fn gh_update_pull_branch(
     fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
         .await
         .map(|_| ())
+}
+
+pub async fn gh_get_notifications(state: &GhState) -> Result<Vec<GhNotification>, GhError> {
+    fetch(state, requests::notifications()).await
+}
+
+pub async fn gh_mark_notification_read(thread: &str, state: &GhState) -> Result<(), GhError> {
+    perform(state, requests::mark_notification_read(thread)).await
+}
+
+pub async fn gh_mark_all_notifications_read(until: &str, state: &GhState) -> Result<(), GhError> {
+    perform(state, requests::mark_all_notifications_read(until)).await
+}
+
+/// One issue on its own, as the lists give it.
+pub async fn gh_get_issue(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Issue, GhError> {
+    fetch(state, requests::issue(owner, repo, number)).await
 }
 
 /// The labels and assignees of an issue or pull request.

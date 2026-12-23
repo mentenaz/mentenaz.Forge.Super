@@ -747,6 +747,46 @@ pub struct Inbox {
     pub yours: InboxMatches,
 }
 
+/// One thread from `/notifications`: something that happened which GitHub
+/// thinks the account should hear about.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GhNotification {
+    pub id: String,
+    #[serde(default)]
+    pub unread: bool,
+    /// Why the account got it: `mention`, `review_requested`, `ci_activity`…
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub updated_at: String,
+    pub subject: NotificationSubject,
+    pub repository: PullRefRepo,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotificationSubject {
+    #[serde(default)]
+    pub title: String,
+    /// The API address of what it is about; some kinds have none.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// `Issue`, `PullRequest`, `CheckSuite`, `Release`, `Discussion`…
+    #[serde(rename = "type", default)]
+    pub kind: String,
+}
+
+impl GhNotification {
+    pub fn repository(&self) -> Option<(&str, &str)> {
+        self.repository.full_name.split_once('/')
+    }
+
+    /// The last part of the subject's address: an issue or pull request
+    /// number, or a commit's hash.
+    pub fn subject_id(&self) -> Option<&str> {
+        self.subject.url.as_deref()?.rsplit('/').next()
+    }
+}
+
 /// `head`/`base` branch info on a pull request.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PullRef {

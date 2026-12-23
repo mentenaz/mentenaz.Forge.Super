@@ -466,6 +466,29 @@ pub fn search_repositories(query: &str, page: u32, per_page: u32) -> ApiRequest 
     r
 }
 
+/// The account's fifty latest notifications, read ones too.
+pub fn notifications() -> ApiRequest {
+    get("/notifications?all=true&per_page=50".to_string())
+}
+
+pub fn mark_notification_read(thread: &str) -> ApiRequest {
+    with_body(
+        "PATCH",
+        format!("/notifications/threads/{}", seg(thread)),
+        json!({}),
+    )
+}
+
+/// Marks everything updated up to `until` as read, so that what arrives
+/// after the list was fetched stays unread.
+pub fn mark_all_notifications_read(until: &str) -> ApiRequest {
+    with_body(
+        "PUT",
+        "/notifications".to_string(),
+        json!({ "last_read_at": until }),
+    )
+}
+
 /// Search the contents of GitHub code, returning match positions. The caller
 /// decides which repo or default branch is in scope.
 pub fn search_code(query: &str, repo: Option<&str>, page: u32, per_page: u32) -> ApiRequest {
@@ -1053,6 +1076,17 @@ mod tests {
         assert_eq!(body["variables"]["query"], "login \"fix\"");
         assert_eq!(body["variables"]["first"], 50);
         assert!(body["query"].as_str().unwrap().contains("refs/heads/"));
+    }
+
+    #[test]
+    fn notification_requests() {
+        assert_eq!(
+            line(&mark_notification_read("12")),
+            "PATCH /notifications/threads/12"
+        );
+        let all = mark_all_notifications_read("2026-01-02T00:00:00Z");
+        assert_eq!(line(&all), "PUT /notifications");
+        assert_eq!(all.body.unwrap()["last_read_at"], "2026-01-02T00:00:00Z");
     }
 
     #[test]

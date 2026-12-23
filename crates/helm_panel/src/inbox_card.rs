@@ -66,7 +66,7 @@ fn verdict(pull: &InboxPull, shown: Shown) -> (Heat, String) {
 }
 
 /// "today", "3 days ago": how long since `iso`, as of `now`.
-fn age(iso: &str, now: DateTime<Utc>) -> String {
+pub(super) fn age(iso: &str, now: DateTime<Utc>) -> String {
     let Ok(then) = DateTime::parse_from_rfc3339(iso) else {
         return short_date(iso);
     };
