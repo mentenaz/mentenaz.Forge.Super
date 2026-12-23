@@ -275,13 +275,15 @@ impl HelmPanel {
     /// bottom. Organizations only shows once real org data confirms the
     /// account actually belongs to any.
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (logout, items): (Vec<_>, Vec<_>) =
-            self.menu_rows().into_iter().partition(|item| item.danger);
+        let (inbox, rows): (Vec<_>, Vec<_>) =
+            self.menu_rows().into_iter().partition(|item| item.id == "inbox");
+        let (logout, items): (Vec<_>, Vec<_>) = rows.into_iter().partition(|item| item.danger);
         let cards = items.iter().map(|item| self.menu_card(item, cx)).collect();
         v_flex()
             .size_full()
             .p_3()
             .gap_2()
+            .children(inbox.iter().map(|item| self.menu_card(item, cx)))
             .children(card_rows(cards))
             .children(logout.iter().map(|item| self.menu_card(item, cx)))
     }
@@ -289,6 +291,7 @@ impl HelmPanel {
     fn menu_card(&self, item: &MenuItem, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let id = item.id;
         let (icon, description) = match id {
+            "inbox" => (Icon::new(IconName::Inbox), self.inbox.summary()),
             "profile" => (
                 Icon::new(IconName::User),
                 "Your details and account".to_string(),
@@ -331,6 +334,11 @@ impl HelmPanel {
     pub(super) fn menu_rows(&self) -> Vec<MenuItem> {
         [
             MenuItem {
+                id: "inbox",
+                label: "Inbox",
+                danger: false,
+            },
+            MenuItem {
                 id: "profile",
                 label: "View Profile",
                 danger: false,
@@ -370,6 +378,7 @@ impl HelmPanel {
     pub(super) fn open_menu_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             "logout" => self.handle_logout(cx),
+            "inbox" => self.navigate_to(HelmScreen::Inbox, cx),
             "profile" => self.navigate_to(HelmScreen::Profile, cx),
             "orgs" => self.navigate_to(HelmScreen::OrgList, cx),
             "repos" => self.open_repo_list(cx),

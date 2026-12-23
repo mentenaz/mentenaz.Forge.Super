@@ -669,6 +669,124 @@ pub struct Issue {
     pub pull_request: Option<serde_json::Value>,
 }
 
+/// An open issue or pull request in the inbox, which spans repositories.
+#[derive(Clone, Debug)]
+pub struct InboxItem {
+    /// `owner/name`.
+    pub repository: String,
+    pub issue: Issue,
+    /// Each label's name and its colour, as six hex digits.
+    pub labels: Vec<(String, String)>,
+    pub assignees: Vec<String>,
+    pub milestone: Option<String>,
+    /// What only a pull request has; `None` for an issue.
+    pub pull: Option<InboxPull>,
+}
+
+impl InboxItem {
+    /// The owner and name of the repository it belongs to.
+    pub fn repository(&self) -> Option<(&str, &str)> {
+        self.repository.split_once('/')
+    }
+
+    pub fn is_pull(&self) -> bool {
+        self.pull.is_some()
+    }
+}
+
+/// Where an open pull request stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InboxPull {
+    pub draft: bool,
+    pub head: String,
+    pub base: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub files: u64,
+    /// `None` when nothing checks it.
+    pub checks: Option<InboxChecks>,
+    pub review: Option<InboxReview>,
+    /// It cannot be merged as it is. GitHub works this out on request, so a
+    /// conflict can take until the next refresh to show.
+    pub conflicts: bool,
+    /// Review threads nobody has resolved, out of the first fifty.
+    pub open_threads: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InboxChecks {
+    Passing,
+    Failing,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InboxReview {
+    Approved,
+    ChangesRequested,
+    /// The repository wants a review it has not had.
+    Required,
+}
+
+/// A part of the inbox: the most recently updated items, and how many there
+/// are in all.
+#[derive(Clone, Debug, Default)]
+pub struct InboxMatches {
+    pub total_count: u64,
+    pub items: Vec<InboxItem>,
+}
+
+/// What is open and waiting on the signed-in account.
+#[derive(Clone, Debug, Default)]
+pub struct Inbox {
+    /// Pull requests whose review has been asked of them, or of their team.
+    pub review_requested: InboxMatches,
+    /// Issues and pull requests assigned to them.
+    pub assigned: InboxMatches,
+    /// Their own open pull requests.
+    pub yours: InboxMatches,
+}
+
+/// One thread from `/notifications`: something that happened which GitHub
+/// thinks the account should hear about.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GhNotification {
+    pub id: String,
+    #[serde(default)]
+    pub unread: bool,
+    /// Why the account got it: `mention`, `review_requested`, `ci_activity`…
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub updated_at: String,
+    pub subject: NotificationSubject,
+    pub repository: PullRefRepo,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotificationSubject {
+    #[serde(default)]
+    pub title: String,
+    /// The API address of what it is about; some kinds have none.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// `Issue`, `PullRequest`, `CheckSuite`, `Release`, `Discussion`…
+    #[serde(rename = "type", default)]
+    pub kind: String,
+}
+
+impl GhNotification {
+    pub fn repository(&self) -> Option<(&str, &str)> {
+        self.repository.full_name.split_once('/')
+    }
+
+    /// The last part of the subject's address: an issue or pull request
+    /// number, or a commit's hash.
+    pub fn subject_id(&self) -> Option<&str> {
+        self.subject.url.as_deref()?.rsplit('/').next()
+    }
+}
+
 /// `head`/`base` branch info on a pull request.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PullRef {

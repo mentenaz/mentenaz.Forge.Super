@@ -91,6 +91,10 @@ impl HelmPanel {
         if screen != HelmScreen::UserProfile {
             self.viewed_user = None;
         }
+        // The home page says how much is waiting, so it asks again.
+        if matches!(screen, HelmScreen::Menu | HelmScreen::Inbox) {
+            self.load_inbox(false, cx);
+        }
         // Refresh the invitations badge every time the Profile screen (or the
         // Invitations screen itself) is landed on, including via back/forward.
         if matches!(screen, HelmScreen::Profile | HelmScreen::Invitations) {
@@ -112,7 +116,11 @@ impl HelmPanel {
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(prev) = self.back_stack.pop() {
-            self.forward_stack.push(self.screen);
+            // Back to the inbox lets go of the repository the item was in,
+            // so there is nothing to go forward to.
+            if prev != HelmScreen::Inbox {
+                self.forward_stack.push(self.screen);
+            }
             self.set_screen(prev, cx);
         }
     }

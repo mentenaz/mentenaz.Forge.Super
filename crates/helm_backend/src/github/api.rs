@@ -23,6 +23,7 @@ use super::types::{
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
     TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
+    GhNotification,
 };
 
 /// The access token, or the error a request without one would get.
@@ -212,7 +213,7 @@ async fn send(state: &GhState, request: ApiRequest) -> Result<RawResponse, GhErr
 }
 
 /// Sends a request and reads its answer as `T`.
-async fn fetch<T: DeserializeOwned>(state: &GhState, request: ApiRequest) -> Result<T, GhError> {
+pub(super) async fn fetch<T: DeserializeOwned>(state: &GhState, request: ApiRequest) -> Result<T, GhError> {
     interpret(&send(state, request).await?)
 }
 
@@ -314,7 +315,7 @@ impl From<ThreadNode> for ThreadState {
 }
 
 /// The error a GraphQL answer lists, as the one REST would have given.
-fn graphql_failure(errors: Vec<GraphQlError>, doing: &str) -> Option<GhError> {
+pub(super) fn graphql_failure(errors: Vec<GraphQlError>, doing: &str) -> Option<GhError> {
     let error = errors.into_iter().next()?;
     let message = error.message;
     Some(match error.kind.as_deref() {
@@ -473,21 +474,21 @@ pub async fn gh_set_file_viewed(
 }
 
 #[derive(Deserialize)]
-struct GraphQlAnswer<T = RefSearchData> {
-    data: Option<T>,
+pub(super) struct GraphQlAnswer<T = RefSearchData> {
+    pub(super) data: Option<T>,
     #[serde(default)]
-    errors: Vec<GraphQlError>,
+    pub(super) errors: Vec<GraphQlError>,
 }
 
 #[derive(Deserialize)]
-struct GraphQlError {
+pub(super) struct GraphQlError {
     message: String,
     #[serde(rename = "type")]
     kind: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct RefSearchData {
+pub(super) struct RefSearchData {
     repository: Option<RefSearchRepository>,
 }
 
@@ -1662,6 +1663,28 @@ pub async fn gh_update_pull_branch(
     fetch::<serde_json::Value>(state, requests::update_pull_branch(owner, repo, number, head))
         .await
         .map(|_| ())
+}
+
+pub async fn gh_get_notifications(state: &GhState) -> Result<Vec<GhNotification>, GhError> {
+    fetch(state, requests::notifications()).await
+}
+
+pub async fn gh_mark_notification_read(thread: &str, state: &GhState) -> Result<(), GhError> {
+    perform(state, requests::mark_notification_read(thread)).await
+}
+
+pub async fn gh_mark_all_notifications_read(until: &str, state: &GhState) -> Result<(), GhError> {
+    perform(state, requests::mark_all_notifications_read(until)).await
+}
+
+/// One issue on its own, as the lists give it.
+pub async fn gh_get_issue(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    state: &GhState,
+) -> Result<Issue, GhError> {
+    fetch(state, requests::issue(owner, repo, number)).await
 }
 
 /// The labels and assignees of an issue or pull request.

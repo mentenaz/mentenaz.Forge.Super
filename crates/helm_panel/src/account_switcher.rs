@@ -120,6 +120,7 @@ impl HelmPanel {
         self.user = None;
         self.org_logins.clear();
         self.repo_invitation_count = 0;
+        self.inbox = Default::default();
         self.repos.clear();
         self.repos_page = 1;
         self.github_search_results.clear();

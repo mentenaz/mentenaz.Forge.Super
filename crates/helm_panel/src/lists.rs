@@ -121,6 +121,36 @@ pub(super) fn collaborators_list(window: &mut Window, cx: &mut Context<HelmPanel
     )
 }
 
+pub(super) fn inbox_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> ListView {
+    let weak: WeakEntity<HelmPanel> = cx.weak_entity();
+    ListView::sectioned(
+        Vec::new(),
+        |panel, _| panel.inbox.rows(),
+        move |panel, ix, cx| {
+            if panel.inbox.on_notifications() {
+                return panel.inbox.notifications.items.get(ix.row).map(|notification| {
+                    inbox_notifications::notification_card(ix.row, notification, weak.clone(), cx)
+                });
+            }
+            let item = panel.inbox.shown().items.get(ix.row)?;
+            Some(inbox_card::inbox_card(ix.row, item, panel.inbox.tab(), cx))
+        },
+        |this, ix, _, cx| {
+            if this.inbox.on_notifications() {
+                if let Some(notification) = this.inbox.notifications.items.get(ix.row).cloned() {
+                    this.open_notification(notification, cx);
+                }
+                return;
+            }
+            if let Some(item) = this.inbox.shown().items.get(ix.row).cloned() {
+                this.open_inbox_item(item, cx);
+            }
+        },
+        window,
+        cx,
+    )
+}
+
 pub(super) fn issues_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> ListView {
     ListView::new(
         |panel| &panel.issues,
