@@ -7,7 +7,7 @@ mod pipeline;
 use super::*;
 use details::{Details, duration};
 use gpui_component::resizable::{h_resizable, resizable_panel};
-use gpui_flow::{FlowEdge, HandleDef, HandlePosition};
+use gpui_flow::{FlowEdge, HandleDef, HandlePosition, Minimap};
 use helm_backend::github::gh_get_file_text;
 
 /// A job's box in the graph: its name over how it went. The graph's own
@@ -80,6 +80,7 @@ pub(super) struct WorkflowRunItem {
     pub(super) flow_state: Entity<FlowState>,
     pub(super) graph: Entity<FlowGraph>,
     pub(super) controls: Entity<Controls>,
+    minimap: Entity<Minimap>,
     pub(super) load_state: LoadState,
     pub(super) error_msg: String,
     /// Re-fetches `run`/`jobs` every few seconds for as long as the run's
@@ -139,12 +140,18 @@ impl WorkflowRunItem {
                 .default_renderer(render_workflow_job_node)
         });
         let controls = cx.new(|_| Controls::new(state.clone()));
+        let minimap = cx.new(|cx| {
+            let mut minimap = Minimap::new(state.clone());
+            minimap.theme_colors(cx.theme().popover.opacity(0.85), cx.theme().border);
+            minimap
+        });
         let mut this = Self {
             run,
             jobs: Vec::new(),
             flow_state: state,
             graph,
             controls,
+            minimap,
             load_state: LoadState::Idle,
             error_msg: String::new(),
             poll: None,
@@ -513,6 +520,13 @@ impl Render for WorkflowRunItem {
                     .bottom(gpui::px(12.))
                     .left(gpui::px(12.))
                     .child(self.controls.clone()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(gpui::px(12.))
+                    .right(gpui::px(12.))
+                    .child(self.minimap.clone()),
             );
         let body = match self.details.open {
             Some(pane) => h_resizable("workflow-run-body")

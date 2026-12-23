@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
-use gpui::{ScrollHandle, uniform_list};
+use gpui::{
+    ListHorizontalSizingBehavior, ScrollHandle, ScrollStrategy, UniformListScrollHandle,
+    uniform_list,
+};
 use helm_backend::github::{
     Annotation, Artifact, WorkflowStep, gh_cancel_run, gh_download_artifact, gh_get_job_log,
     gh_list_annotations, gh_list_artifacts, gh_rerun_failed_jobs, gh_rerun_job, gh_rerun_run,
@@ -14,7 +17,7 @@ use helm_backend::github::{
 use super::*;
 
 /// Past this, a log line is cut on screen. Copying keeps all of it.
-const LINE_SHOWN: usize = 400;
+const LINE_SHOWN: usize = 2000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pane {
@@ -47,7 +50,11 @@ pub(super) struct Details {
     downloading: HashSet<u64>,
     /// What the last control or download came to.
     notice: Option<SharedString>,
+    /// The list of steps.
     scroll: ScrollHandle,
+    log_scroll: UniformListScrollHandle,
+    /// A job was just opened: show where it failed once its log is here.
+    jump: bool,
 }
 
 impl Details {
@@ -140,6 +147,8 @@ fn parse_log(log: &str) -> Vec<LogLine> {
 
 /// How GitHub opens a step's part of the log, after "##[group]" is replaced.
 const COMMAND: &str = "▸ Run ";
+/// Marks a line GitHub wants noticed.
+const ERROR: &str = "##[error]";
 const POST: &str = "Post job cleanup.";
 const COMPLETE: &str = "Cleaning up orphan processes";
 
@@ -194,6 +203,26 @@ fn step_lines(lines: &[LogLine], steps: &[WorkflowStep], number: u64) -> Range<u
     start..end.max(start)
 }
 
+/// The line of a failed step to show first. A tool's own error says why it
+/// failed; GitHub's usually only says that it did, further down.
+fn first_error(lines: &[LogLine]) -> usize {
+    let own = |line: &LogLine| {
+        // `error: …`, `error[E0432]: …`, `npm error …`, `file(1,2): error TS…`.
+        let text = line.text.trim_start().to_lowercase();
+        ["error:", "error[", "npm error", "npm err!", "fatal:"]
+            .iter()
+            .any(|start| text.starts_with(start))
+            || text.contains(": error ")
+            || text.contains(": error:")
+    };
+    lines
+        .iter()
+        .position(own)
+        .or_else(|| lines.iter().position(|line| line.text.contains(ERROR)))
+        // Without either, what went wrong is usually at the end.
+        .unwrap_or_else(|| lines.len().saturating_sub(1))
+}
+
 fn status_icon(status: &str, conclusion: &Option<String>) -> &'static str {
     match conclusion.as_deref() {
         Some("success") => "icons/check.svg",
@@ -228,9 +257,42 @@ impl WorkflowRunItem {
             self.details.open = Some(Pane::Job(job));
             self.details.step = None;
             self.details.notice = None;
+            self.details.log_scroll = UniformListScrollHandle::new();
+            self.details.jump = true;
         }
         self.fetch_details(cx);
+        self.jump_to_failure();
         cx.notify();
+    }
+
+    /// Picks the step the open job failed in and scrolls the log to its first
+    /// error. Waits, doing nothing, while the log is still on its way.
+    fn jump_to_failure(&mut self) {
+        let Some(Pane::Job(id)) = self.details.open else {
+            return;
+        };
+        let (true, Some(Log::Ready(lines))) = (self.details.jump, self.details.logs.get(&id))
+        else {
+            return;
+        };
+        self.details.jump = false;
+        let Some(job) = self.jobs.iter().find(|one| one.id == id) else {
+            return;
+        };
+        let Some((position, step)) =
+            job.steps.iter().enumerate().find(|(_, step)| {
+                matches!(step.conclusion.as_deref(), Some("failure" | "timed_out"))
+            })
+        else {
+            return;
+        };
+        let shown = step_lines(lines, &job.steps, step.number);
+        let target = first_error(&lines[shown.clone()]);
+        self.details.step = Some(step.number);
+        self.details.scroll.scroll_to_item(position);
+        self.details
+            .log_scroll
+            .scroll_to_item(target, ScrollStrategy::Center);
     }
 
     pub(super) fn show_run(&mut self, cx: &mut Context<Self>) {
@@ -306,6 +368,7 @@ impl WorkflowRunItem {
                 };
                 this.details.logs.insert(job, log);
                 this.details.annotations.insert(job, annotations);
+                this.jump_to_failure();
                 cx.notify();
             })
             .ok();
@@ -850,9 +913,11 @@ impl WorkflowRunItem {
             div()
                 .id("helm-job-steps")
                 .max_h(px(220.))
+                .flex()
+                .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(&self.details.scroll)
-                .child(v_flex().children(job.steps.iter().map(|step| {
+                .children(job.steps.iter().map(|step| {
                     let number = step.number;
                     let chosen = self.details.step == Some(number);
                     h_flex()
@@ -885,9 +950,10 @@ impl WorkflowRunItem {
                             // A second click goes back to the whole log.
                             this.details.step =
                                 (this.details.step != Some(number)).then_some(number);
+                            this.details.log_scroll = UniformListScrollHandle::new();
                             cx.notify();
                         }))
-                }))),
+                })),
         );
 
         let step = self
@@ -917,6 +983,12 @@ impl WorkflowRunItem {
                 } else {
                     let lines = lines.clone();
                     let danger = cx.theme().danger;
+                    // The list is as wide as its longest line.
+                    let longest = lines[shown.clone()]
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, line)| line.text.len())
+                        .map(|(ix, _)| ix);
                     uniform_list("helm-job-log", shown.len(), move |range, _, _| {
                         range
                             .map(|ix| {
@@ -925,13 +997,14 @@ impl WorkflowRunItem {
                                 div()
                                     .px_2()
                                     .whitespace_nowrap()
-                                    .when(text.contains("##[error]"), |line| {
-                                        line.text_color(danger)
-                                    })
+                                    .when(text.contains(ERROR), |line| line.text_color(danger))
                                     .child(cut)
                             })
                             .collect()
                     })
+                    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                    .with_width_from_item(longest)
+                    .track_scroll(&self.details.log_scroll)
                     .size_full()
                     .font_family("Cascadia Mono")
                     .into_any_element()
@@ -1023,6 +1096,30 @@ mod tests {
         assert_eq!(step_lines(&lines, &steps, 2), 1..3);
         assert_eq!(step_lines(&lines, &steps, 3), 3..5);
         assert_eq!(step_lines(&lines, &steps, 4), 5..6);
+    }
+
+    #[test]
+    fn a_failed_step_opens_at_the_cause() {
+        let lines = |log: &[&str]| {
+            parse_log(
+                &log.iter()
+                    .map(|line| format!("2026-01-01T10:00:05.0000000Z {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        };
+        let compiler = lines(&[
+            "Compiling db",
+            "error[E0432]: unresolved import",
+            "error: could not compile",
+            "##[error]Process completed with exit code 101.",
+        ]);
+        assert_eq!(first_error(&compiler), 1);
+        let tsc = lines(&["ok", "src/a.ts(1,2): error TS2304: no name", "done"]);
+        assert_eq!(first_error(&tsc), 1);
+        let only_github = lines(&["ok", "##[error]Process completed with exit code 1.", "x"]);
+        assert_eq!(first_error(&only_github), 1);
+        assert_eq!(first_error(&lines(&["ok", "no more"])), 1);
     }
 
     #[test]
