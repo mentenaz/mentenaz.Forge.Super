@@ -206,13 +206,24 @@ pub fn workflow_run_row(ix: usize, run: &WorkflowRun, cx: &App) -> ListItem {
                         .text_sm()
                         .font_semibold()
                         .text_color(foreground)
-                        .child(run.name.clone()),
+                        .child(if run.display_title.is_empty() {
+                            run.name.clone()
+                        } else {
+                            run.display_title.clone()
+                        }),
                 )
-                .child(div().text_xs().text_color(muted_foreground).child(format!(
-                    "#{} · {}",
-                    run.run_number,
-                    run.head_branch.clone().unwrap_or_default()
-                ))),
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted_foreground)
+                        .child(format!(
+                            "{} #{} · {}",
+                            run.name,
+                            run.run_number,
+                            run.head_branch.clone().unwrap_or_default()
+                        )),
+                ),
         )
         .suffix(move |_, _| {
             div()

@@ -42,6 +42,7 @@ mod pull_update;
 mod pull_reviews;
 mod pulls;
 mod reactions;
+mod run_search;
 mod review_threads;
 mod shortcodes;
 mod suggestions;
@@ -82,7 +83,7 @@ use gpui_component::{
     text::markdown,
     v_flex,
 };
-use gpui_flow::{Controls, FlowGraph, FlowNode, FlowState, NodeId};
+use gpui_flow::{Controls, FlowGraph, FlowNode, FlowState};
 use serde_json::json;
 
 use accounts::{HelmAccountEvent, HelmAccounts};
@@ -470,6 +471,7 @@ pub struct HelmPanel {
     commits: Section<CommitSummary>,
     commits_list: ListView,
     workflow_runs: Section<WorkflowRun>,
+    run_search: run_search::RunSearch,
     workflow_runs_list: ListView,
     deployments: Section<Deployment>,
     deployments_list: ListView,
@@ -521,6 +523,21 @@ impl HelmPanel {
                     if let InputEvent::Change = event {
                         // A new search starts from its first page.
                         this.repos_page = 1;
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            let run_search_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Search workflow runs…"));
+            cx.subscribe(
+                &run_search_input,
+                |this: &mut Self, _, event: &InputEvent, cx| {
+                    if let InputEvent::Change = event {
+                        this.run_search.page = 1;
+                        if this.searching_runs(cx) {
+                            this.load_all_runs(cx);
+                        }
                         cx.notify();
                     }
                 },
@@ -675,6 +692,7 @@ impl HelmPanel {
                 commits: Section::default(),
                 commits_list: lists::commits_list(window, cx),
                 workflow_runs: Section::default(),
+                run_search: run_search::RunSearch::new(run_search_input),
                 workflow_runs_list: lists::workflow_runs_list(window, cx),
                 deployments: Section::default(),
                 deployments_list: lists::deployments_list(window, cx),
@@ -873,6 +891,14 @@ impl Render for HelmPanel {
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
         let show_nav = !matches!(self.screen, HelmScreen::Auth);
+        if std::mem::take(&mut self.run_search.clear_input) {
+            self.run_search
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if self.screen == HelmScreen::WorkflowRuns {
+            self.filter_runs(cx);
+        }
         if self.screen == HelmScreen::RepoList {
             let query = self.repo_search.read(cx).value().to_string();
             let matching = repos::matching_repos(&self.repos.items, &query);

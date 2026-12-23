@@ -1233,6 +1233,20 @@ pub struct WorkflowRun {
     pub html_url: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The commit or pull request title GitHub lists the run by.
+    #[serde(default)]
+    pub display_title: String,
+    #[serde(default)]
+    pub actor: Option<GhListUser>,
+    /// Counts up each time the run is run again.
+    #[serde(default)]
+    pub run_attempt: u64,
+    /// When this attempt started.
+    #[serde(default)]
+    pub run_started_at: Option<String>,
+    /// The workflow file, such as `.github/workflows/ci.yml`.
+    #[serde(default)]
+    pub path: String,
 }
 
 /// One step within a `WorkflowJob`, from the "List jobs for a workflow run"
@@ -1245,6 +1259,10 @@ pub struct WorkflowStep {
     pub status: String,
     pub conclusion: Option<String>,
     pub number: u64,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 /// One job within a workflow run (`GET .../actions/runs/{id}/jobs`) — e.g.
@@ -1258,6 +1276,43 @@ pub struct WorkflowJob {
     pub html_url: String,
     #[serde(default)]
     pub steps: Vec<WorkflowStep>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    #[serde(default)]
+    pub runner_name: Option<String>,
+    /// What the job asked to run on, such as `ubuntu-latest`.
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+/// An error, warning or note a job attached to a file.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Annotation {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub start_line: u32,
+    /// `failure`, `warning` or `notice`.
+    #[serde(default)]
+    pub annotation_level: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// A file a run kept for download.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Artifact {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub size_in_bytes: u64,
+    /// GitHub has deleted it.
+    #[serde(default)]
+    pub expired: bool,
 }
 
 /// Output of a running clone, or its end. Panels subscribe via

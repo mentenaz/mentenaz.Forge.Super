@@ -533,7 +533,11 @@ impl HelmPanel {
             HelmScreen::Packages => self.load_packages(cx),
             HelmScreen::Traffic => self.load_traffic(cx),
             HelmScreen::Commits => self.load_commits(cx),
-            HelmScreen::WorkflowRuns => self.load_workflow_runs(cx),
+            HelmScreen::WorkflowRuns => {
+                self.run_search.forget();
+                self.run_search.clear_input = true;
+                self.load_workflow_runs(cx)
+            }
             HelmScreen::Deployments => self.load_deployments(cx),
             HelmScreen::Tags => self.load_tags(cx),
             HelmScreen::Security => self.load_security(cx),
