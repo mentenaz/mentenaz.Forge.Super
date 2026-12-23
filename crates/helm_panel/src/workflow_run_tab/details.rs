@@ -206,20 +206,29 @@ fn step_lines(lines: &[LogLine], steps: &[WorkflowStep], number: u64) -> Range<u
 /// The line of a failed step to show first. A tool's own error says why it
 /// failed; GitHub's usually only says that it did, further down.
 fn first_error(lines: &[LogLine]) -> usize {
-    let own = |line: &LogLine| {
-        // `error: …`, `error[E0432]: …`, `npm error …`, `file(1,2): error TS…`.
-        let text = line.text.trim_start().to_lowercase();
-        ["error:", "error[", "npm error", "npm err!", "fatal:"]
+    let text = |line: &LogLine| line.text.trim_start().to_lowercase();
+    // A compiler or package manager's error, with a code or a file position.
+    let diagnostic = |line: &LogLine| {
+        let text = text(line);
+        ["error[", "npm error", "npm err!"]
             .iter()
             .any(|start| text.starts_with(start))
             || text.contains(": error ")
             || text.contains(": error:")
     };
+    let plain = |line: &LogLine| {
+        let text = text(line);
+        (text.starts_with("error:") && !text.starts_with("error: could not compile"))
+            || text.starts_with("fatal:")
+    };
     lines
         .iter()
-        .position(own)
+        .position(diagnostic)
+        // A script may print a plain error early and carry on, so of these the
+        // last is the likeliest cause.
+        .or_else(|| lines.iter().rposition(plain))
         .or_else(|| lines.iter().position(|line| line.text.contains(ERROR)))
-        // Without either, what went wrong is usually at the end.
+        // Without any, what went wrong is usually at the end.
         .unwrap_or_else(|| lines.len().saturating_sub(1))
 }
 
@@ -1115,6 +1124,15 @@ mod tests {
             "##[error]Process completed with exit code 101.",
         ]);
         assert_eq!(first_error(&compiler), 1);
+        // The script carried on past the first one.
+        let carried_on = lines(&[
+            "error: no such command: `about`",
+            "Installing cargo-about",
+            "error[E0599]: no method",
+        ]);
+        assert_eq!(first_error(&carried_on), 2);
+        let plain = lines(&["error: no such command", "ok", "error: linker failed", "x"]);
+        assert_eq!(first_error(&plain), 2);
         let tsc = lines(&["ok", "src/a.ts(1,2): error TS2304: no name", "done"]);
         assert_eq!(first_error(&tsc), 1);
         let only_github = lines(&["ok", "##[error]Process completed with exit code 1.", "x"]);
