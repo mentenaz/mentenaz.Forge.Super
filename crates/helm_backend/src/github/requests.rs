@@ -138,10 +138,16 @@ pub fn org_members(org: &str) -> ApiRequest {
 
 // ── Repositories ───────────────────────────────────────────────────────
 
+/// Stands for the repositories others have added the user to. No login can
+/// hold a colon, so it cannot be taken for an organisation.
+pub const SHARED_REPOS: &str = ":shared";
+
 /// The repositories of `owner`. `"self"` means the signed-in user's own.
 pub fn repos(owner: &str) -> ApiRequest {
     if owner == "self" {
         get("/user/repos?per_page=100&sort=updated&affiliation=owner".to_string())
+    } else if owner == SHARED_REPOS {
+        get("/user/repos?per_page=100&sort=updated&affiliation=collaborator".to_string())
     } else {
         get(format!(
             "/orgs/{}/repos?per_page=100&sort=updated",
@@ -1365,6 +1371,10 @@ mod tests {
         assert_eq!(
             line(&repos("self")),
             "GET /user/repos?per_page=100&sort=updated&affiliation=owner"
+        );
+        assert_eq!(
+            line(&repos(SHARED_REPOS)),
+            "GET /user/repos?per_page=100&sort=updated&affiliation=collaborator"
         );
         assert_eq!(
             line(&repos("mentenaz")),

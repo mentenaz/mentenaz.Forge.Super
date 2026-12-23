@@ -1,6 +1,8 @@
 //! Helm's repository screens: the list with its filter, the repository detail
 //! screen, and the create and edit dialogs.
 
+use gpui_component::tab::{Tab, TabBar, TabVariant};
+
 use super::*;
 
 impl HelmPanel {
@@ -8,12 +10,40 @@ impl HelmPanel {
     /// or the user's own (`"self"`) — mirrors the old TS
     /// `loadRepos(selectedOrg || "self")`.
     pub(super) fn open_repo_list(&mut self, cx: &mut Context<Self>) {
-        let owner = self
-            .selected_org
-            .clone()
-            .unwrap_or_else(|| "self".to_string());
         self.navigate_to(HelmScreen::RepoList, cx);
+        let owner = self.repo_list_owner();
         self.load_repos(owner, cx);
+    }
+
+    /// Whose repositories the list screen is showing.
+    fn repo_list_owner(&self) -> String {
+        match &self.selected_org {
+            Some(org) => org.clone(),
+            None if self.repos_shared => requests::SHARED_REPOS.to_string(),
+            None => "self".to_string(),
+        }
+    }
+
+    /// The tabs over the user's own list. An organisation's list has none.
+    fn repo_owner_tabs(&self, cx: &mut Context<Self>) -> TabBar {
+        TabBar::new("helm-repo-owner")
+            .with_variant(TabVariant::Underline)
+            .xsmall()
+            .selected_index(usize::from(self.repos_shared))
+            .child(Tab::new().label("My repositories"))
+            .child(Tab::new().label("Shared with me"))
+            .on_click(cx.listener(|this, clicked: &usize, _, cx| {
+                let shared = *clicked == 1;
+                if this.repos_shared == shared {
+                    return;
+                }
+                this.repos_shared = shared;
+                this.repos_page = 1;
+                // The other tab's rows would read as this one's while it loads.
+                this.repos.clear();
+                let owner = this.repo_list_owner();
+                this.load_repos(owner, cx);
+            }))
     }
 
     pub(super) fn load_repos(&mut self, owner: String, cx: &mut Context<Self>) {
@@ -282,11 +312,18 @@ impl HelmPanel {
     /// selected org's repos or the user's own, filterable by name. Rows
     /// route into `RepoDetail` via [`Self::select_repo`].
     pub(super) fn render_repo_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let search_row = div().px_3().py_2().child(Input::new(&self.repo_search));
-        let owner = self
+        let tabs = self
             .selected_org
-            .clone()
-            .unwrap_or_else(|| "self".to_string());
+            .is_none()
+            .then(|| self.repo_owner_tabs(cx));
+        let search_row = v_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .children(tabs)
+            .child(Input::new(&self.repo_search));
+        let owner = self.repo_list_owner();
+        let shared = self.selected_org.is_none() && self.repos_shared;
         self.list_screen(
             ListStatus {
                 state: self.repos.state,
@@ -313,7 +350,11 @@ impl HelmPanel {
                 loading: "Loading repositories…",
                 error: "Failed to load repositories",
                 empty: if self.repos.items.is_empty() {
-                    "No repositories found"
+                    if shared {
+                        "Nobody has added you to a repository yet"
+                    } else {
+                        "No repositories found"
+                    }
                 } else {
                     "No repositories match your search"
                 },
@@ -641,12 +682,16 @@ pub(super) fn matching_repos(repos: &[Repo], query: &str) -> Vec<usize> {
 
 /// One row of the Repositories screen: the name and whether it is public,
 /// private, internal or archived.
-pub(super) fn repo_row(ix: usize, repo: &Repo, cx: &App) -> ListItem {
+pub(super) fn repo_row(ix: usize, repo: &Repo, with_owner: bool, cx: &App) -> ListItem {
     let foreground = cx.theme().foreground;
     let muted_foreground = cx.theme().muted_foreground;
     let vis = repo_vis_label(repo);
     ListItem::new(("helm-repo", ix))
-        .child(div().text_color(foreground).child(repo.name.clone()))
+        .child(div().text_color(foreground).child(if with_owner {
+            repo.full_name.clone()
+        } else {
+            repo.name.clone()
+        }))
         .suffix(move |_, _| {
             h_flex()
                 .items_center()
