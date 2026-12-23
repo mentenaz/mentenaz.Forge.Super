@@ -174,7 +174,26 @@ impl HelmPanel {
             .gap_1()
             .px_3()
             .py_2()
-            .child(Input::new(&search.input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(Input::new(&search.input)))
+                    .child(
+                        Button::new("helm-run-workflow")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Play)
+                            .label("Run workflow")
+                            .disabled(self.denied(permissions::Need::Push).is_some())
+                            .when_some(self.denied(permissions::Need::Push), |button, reason| {
+                                button.tooltip(reason)
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_run_dispatch(window, cx)
+                            })),
+                    ),
+            )
             .when(searching && search.state == LoadState::Idle, |header| {
                 let among = if search.capped {
                     format!("the newest {}", search.all.len())

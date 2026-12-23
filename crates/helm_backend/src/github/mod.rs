@@ -16,6 +16,7 @@ mod api;
 mod cache;
 mod clone;
 mod error;
+mod dispatch;
 mod inbox;
 mod gh_cli;
 mod oauth;
@@ -53,6 +54,7 @@ pub use clone::{
     CloneCancelSignal, CloneCanceller, CloneFailure, clone_canceller, clone_repo, git_auth_config,
 };
 pub use inbox::gh_get_inbox;
+pub use dispatch::{WorkflowFile, gh_dispatch_workflow, gh_get_workflow_files};
 pub use api::{
     gh_cancel_run, gh_download_artifact, gh_get_file_text, gh_get_job_log, gh_list_annotations,
     gh_list_artifacts, gh_rerun_job, gh_rerun_run,

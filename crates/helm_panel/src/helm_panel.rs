@@ -42,6 +42,7 @@ mod pull_update;
 mod pull_reviews;
 mod pulls;
 mod reactions;
+mod run_dispatch;
 mod run_search;
 mod review_threads;
 mod shortcodes;

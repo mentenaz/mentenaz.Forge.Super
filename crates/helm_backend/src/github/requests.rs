@@ -1069,6 +1069,29 @@ pub fn rerun_run(owner: &str, name: &str, run: u64) -> ApiRequest {
     )
 }
 
+/// Starts a workflow that allows it (`on: workflow_dispatch`).
+pub fn dispatch_workflow(
+    owner: &str,
+    name: &str,
+    workflow: &str,
+    ref_name: &str,
+    inputs: Vec<(String, String)>,
+) -> ApiRequest {
+    let inputs: serde_json::Map<String, Value> = inputs
+        .into_iter()
+        .map(|(name, value)| (name, Value::String(value)))
+        .collect();
+    with_body(
+        "POST",
+        repo_path(
+            owner,
+            name,
+            &format!("/actions/workflows/{}/dispatches", seg(workflow)),
+        ),
+        json!({ "ref": ref_name, "inputs": inputs }),
+    )
+}
+
 /// Runs one job again, and those that depend on it.
 pub fn rerun_job(owner: &str, name: &str, job: u64) -> ApiRequest {
     with_body(
