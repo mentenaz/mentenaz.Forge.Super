@@ -899,6 +899,7 @@ impl Render for HelmPanel {
         }
         if self.screen == HelmScreen::WorkflowRuns {
             self.filter_runs(cx);
+            self.watch_runs(cx);
         }
         if self.screen == HelmScreen::RepoList {
             let query = self.repo_search.read(cx).value().to_string();

@@ -5,6 +5,9 @@ use helm_backend::github::{fetch_page_under, requests};
 
 use super::*;
 
+/// How often the list is fetched again while a run on it is unfinished.
+const REFRESH_EVERY: Duration = Duration::from_secs(5);
+
 /// Ten pages of a hundred: the newest thousand runs.
 const MOST_PAGES: u32 = 10;
 
@@ -24,6 +27,8 @@ pub(super) struct RunSearch {
     found: usize,
     /// The box is emptied by the next render, which has the window.
     pub(super) clear_input: bool,
+    /// Keeps unfinished runs up to date while the list is on screen.
+    watch: Option<Task<()>>,
 }
 
 impl RunSearch {
@@ -40,6 +45,7 @@ impl RunSearch {
             last_page: 1,
             found: 0,
             clear_input: false,
+            watch: None,
         }
     }
 
@@ -50,7 +56,12 @@ impl RunSearch {
         self.of = None;
         self.state = LoadState::Idle;
         self.page = 1;
+        self.watch = None;
     }
+}
+
+fn unfinished(run: &WorkflowRun) -> bool {
+    run.status != "completed"
 }
 
 /// Whether every word of `query` is somewhere in the run.
@@ -75,6 +86,95 @@ fn matches(run: &WorkflowRun, query: &str) -> bool {
 impl HelmPanel {
     pub(super) fn searching_runs(&self, cx: &App) -> bool {
         !self.run_search.input.read(cx).value().trim().is_empty()
+    }
+
+    /// Whether a row on screen is for a run that has not finished.
+    fn shows_unfinished_runs(&self) -> bool {
+        if self.run_search.shown.is_empty() {
+            self.workflow_runs.items.iter().any(unfinished)
+        } else {
+            self.run_search
+                .shown
+                .iter()
+                .filter_map(|&ix| self.run_search.all.get(ix))
+                .any(unfinished)
+        }
+    }
+
+    /// Fetches the runs again while one on screen is still going, so that its
+    /// status does not stay as it was when the list was loaded.
+    pub(super) fn watch_runs(&mut self, cx: &mut Context<Self>) {
+        if self.run_search.watch.is_some() || !self.shows_unfinished_runs() {
+            return;
+        }
+        self.run_search.watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(REFRESH_EVERY).await;
+                let Ok(Some((repo, gh_state, page, searching))) = this.update(cx, |this, cx| {
+                    if this.screen != HelmScreen::WorkflowRuns || !this.shows_unfinished_runs() {
+                        return None;
+                    }
+                    let searching = this.searching_runs(cx);
+                    Some((
+                        this.selected_repo.clone()?,
+                        this.gh_state.clone(),
+                        this.workflow_runs.page,
+                        searching,
+                    ))
+                }) else {
+                    break;
+                };
+                let started = gh_state.clone();
+                // The newest runs, which the unfinished ones are among.
+                let (number, size) = if searching {
+                    (1, 100)
+                } else {
+                    (page, PAGE_SIZE)
+                };
+                let request = requests::workflow_runs(&repo.owner.login, &repo.name);
+                let result = on_tokio(async move {
+                    fetch_page_under::<WorkflowRun>(
+                        &gh_state,
+                        request,
+                        "workflow_runs",
+                        number,
+                        size,
+                    )
+                    .await
+                })
+                .await;
+                // A failed refresh leaves the list as it is, and tries again.
+                let Ok(fetched) = result else {
+                    continue;
+                };
+                let applied = this.update(cx, |this, cx| {
+                    let same_repo = this
+                        .selected_repo
+                        .as_ref()
+                        .is_some_and(|open| open.id == repo.id);
+                    if !this.is_current_state(&started)
+                        || !same_repo
+                        || this.screen != HelmScreen::WorkflowRuns
+                        || this.workflow_runs.page != page
+                    {
+                        return;
+                    }
+                    for run in &mut this.run_search.all {
+                        if let Some(newer) = fetched.items.iter().find(|one| one.id == run.id) {
+                            *run = newer.clone();
+                        }
+                    }
+                    if !searching && this.workflow_runs.state == LoadState::Idle {
+                        this.workflow_runs.items = fetched.items;
+                    }
+                    cx.notify();
+                });
+                if applied.is_err() {
+                    break;
+                }
+            }
+            this.update(cx, |this, _| this.run_search.watch = None).ok();
+        }));
     }
 
     /// Works out which rows the search leaves, at the top of a render.

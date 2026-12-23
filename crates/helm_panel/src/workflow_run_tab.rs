@@ -114,6 +114,9 @@ impl WorkflowRunItem {
             let mut state = FlowState::new(Vec::new(), Vec::new());
             // Far enough out to see a wide pipeline.
             state.min_zoom = 0.3;
+            state.fit_max_zoom = 1.0;
+            // The side pane takes room from the graph as it opens.
+            state.fit_on_resize = Some(60.0);
             state
         });
         // Clicking a job selects its node: that opens its pane.

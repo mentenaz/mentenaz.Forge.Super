@@ -79,6 +79,12 @@ pub struct FlowState {
     canvas_size: Option<(f32, f32)>,
     /// A [`Self::fit_view`] padding waiting for the canvas size to be known.
     pending_fit: Option<f32>,
+    /// The most a fit zooms in, so that a graph of one small node is not
+    /// blown up to fill the canvas. Zooming by hand still reaches `max_zoom`.
+    pub fit_max_zoom: f32,
+    /// A [`Self::fit_view`] padding to fit with again whenever the canvas
+    /// changes size.
+    pub fit_on_resize: Option<f32>,
 }
 
 impl FlowState {
@@ -109,6 +115,8 @@ impl FlowState {
             connection_radius: 20.0,
             canvas_size: None,
             pending_fit: None,
+            fit_max_zoom: f32::MAX,
+            fit_on_resize: None,
         }
     }
 
@@ -132,7 +140,8 @@ impl FlowState {
         }
         let changed = self.canvas_size != Some((width, height));
         self.canvas_size = Some((width, height));
-        if let Some(padding) = self.pending_fit.take() {
+        let resized = self.fit_on_resize.filter(|_| changed);
+        if let Some(padding) = self.pending_fit.take().or(resized) {
             self.fit_view(padding, width, height);
             return true;
         }
@@ -682,7 +691,9 @@ impl FlowState {
         if ideal_zoom < self.min_zoom {
             self.min_zoom = ideal_zoom.max(ABSOLUTE_MIN_ZOOM);
         }
-        let zoom = ideal_zoom.clamp(self.min_zoom, self.max_zoom);
+        let zoom = ideal_zoom
+            .min(self.fit_max_zoom)
+            .clamp(self.min_zoom, self.max_zoom);
 
         self.viewport.zoom = zoom;
         self.viewport.x = (container_width - content_width * zoom) / 2.0 - (min_x - padding) * zoom;
@@ -911,6 +922,19 @@ impl FlowState {
 #[cfg(test)]
 mod canvas_size_tests {
     use super::*;
+
+    #[test]
+    fn a_fit_stops_at_its_limit_and_follows_the_canvas() {
+        let mut state = FlowState::new(vec![FlowNode::new("a", 0.0, 0.0)], Vec::new());
+        state.fit_max_zoom = 1.0;
+        state.fit_on_resize = Some(10.0);
+        state.set_canvas_size(1000.0, 800.0);
+        state.request_fit(10.0);
+        assert_eq!(state.viewport.zoom, 1.0);
+        let wide = state.viewport.x;
+        state.set_canvas_size(500.0, 800.0);
+        assert!(state.viewport.x < wide);
+    }
 
     fn one_node() -> FlowState {
         FlowState::new(vec![FlowNode::new("a", 500.0, 300.0)], Vec::new())
