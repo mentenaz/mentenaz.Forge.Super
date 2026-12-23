@@ -20,6 +20,8 @@ pub enum ApiResponseFormat {
     Raw,
     Diff,
     TextMatch,
+    /// A file that may be large, which is given longer to arrive.
+    Download,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1016,6 +1018,78 @@ pub fn workflow_run(owner: &str, name: &str, run_id: u64) -> ApiRequest {
     get(repo_path(owner, name, &format!("/actions/runs/{run_id}")))
 }
 
+/// A finished job's log, as plain text.
+pub fn job_log(owner: &str, name: &str, job: u64) -> ApiRequest {
+    let mut request = get(repo_path(owner, name, &format!("/actions/jobs/{job}/logs")));
+    request.accept = ApiResponseFormat::Download;
+    request
+}
+
+/// What a job reported about files. A job's id is also its check run's.
+pub fn job_annotations(owner: &str, name: &str, job: u64) -> ApiRequest {
+    get(repo_path(
+        owner,
+        name,
+        &format!("/check-runs/{job}/annotations?per_page=100"),
+    ))
+}
+
+pub fn run_artifacts(owner: &str, name: &str, run: u64) -> ApiRequest {
+    get(repo_path(
+        owner,
+        name,
+        &format!("/actions/runs/{run}/artifacts?per_page=100"),
+    ))
+}
+
+/// An artifact as a zip file.
+pub fn artifact_zip(owner: &str, name: &str, artifact: u64) -> ApiRequest {
+    let mut request = get(repo_path(
+        owner,
+        name,
+        &format!("/actions/artifacts/{artifact}/zip"),
+    ));
+    request.accept = ApiResponseFormat::Download;
+    request
+}
+
+pub fn cancel_run(owner: &str, name: &str, run: u64) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/actions/runs/{run}/cancel")),
+        json!({}),
+    )
+}
+
+pub fn rerun_run(owner: &str, name: &str, run: u64) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/actions/runs/{run}/rerun")),
+        json!({}),
+    )
+}
+
+/// Runs one job again, and those that depend on it.
+pub fn rerun_job(owner: &str, name: &str, job: u64) -> ApiRequest {
+    with_body(
+        "POST",
+        repo_path(owner, name, &format!("/actions/jobs/{job}/rerun")),
+        json!({}),
+    )
+}
+
+/// The text of one file as it was at `ref_name`.
+pub fn file_text(owner: &str, name: &str, path: &str, ref_name: &str) -> ApiRequest {
+    let path = path.split('/').map(seg).collect::<Vec<_>>().join("/");
+    let mut request = get(repo_path(
+        owner,
+        name,
+        &format!("/contents/{path}?ref={}", seg(ref_name)),
+    ));
+    request.accept = ApiResponseFormat::Raw;
+    request
+}
+
 pub fn workflow_run_jobs(owner: &str, name: &str, run_id: u64) -> ApiRequest {
     get(repo_path(
         owner,
@@ -1087,6 +1161,22 @@ mod tests {
         let all = mark_all_notifications_read("2026-01-02T00:00:00Z");
         assert_eq!(line(&all), "PUT /notifications");
         assert_eq!(all.body.unwrap()["last_read_at"], "2026-01-02T00:00:00Z");
+    }
+
+    #[test]
+    fn run_requests() {
+        assert_eq!(
+            line(&job_log("o", "r", 4)),
+            "GET /repos/o/r/actions/jobs/4/logs"
+        );
+        assert_eq!(
+            line(&cancel_run("o", "r", 9)),
+            "POST /repos/o/r/actions/runs/9/cancel"
+        );
+        assert_eq!(
+            file_text("o", "r", ".github/workflows/a b.yml", "abc").path,
+            "/repos/o/r/contents/.github/workflows/a%20b.yml?ref=abc"
+        );
     }
 
     #[test]

@@ -83,6 +83,8 @@ impl HelmPanel {
             self.traffic = None;
             self.commits.clear();
             self.workflow_runs.clear();
+            self.run_search.forget();
+            self.run_search.clear_input = true;
             self.deployments.clear();
             self.tags.clear();
             self.dependabot_alerts.clear();

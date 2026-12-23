@@ -23,7 +23,7 @@ use super::types::{
     RefMovement, Release, Repo, RepoInvitation, RepoTree, ResolvedRef, SearchCodeMatch,
     SearchRepoResult, Tag, TrafficClones, TrafficPath, TrafficReferrer, TrafficViews, TreeEntry,
     TreeEntryKind, TreeLoadResult, WorkflowJob, WorkflowRun, classify_file, classify_ref_movement, ReviewComment, NewReviewComment, ReviewVerdict, PullReview, PullCommit, GhListLabel, GhListUser, IssueMeta,
-    GhNotification,
+    GhNotification, Annotation, Artifact,
 };
 
 /// The access token, or the error a request without one would get.
@@ -36,6 +36,7 @@ async fn token(state: &GhState) -> Result<String, GhError> {
 /// How long a request may take, answer included, before it is given up on.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// GitHub answers a renamed or moved repository with a redirect.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_REDIRECTS: u32 = 10;
 
 /// Makes one HTTP request and returns what came back, whatever its status,
@@ -63,13 +64,18 @@ async fn send_once(
         ApiResponseFormat::Raw => "application/vnd.github.raw+json",
         ApiResponseFormat::Diff => "application/vnd.github.diff",
         ApiResponseFormat::TextMatch => "application/vnd.github.text-match+json",
+        ApiResponseFormat::Download => "application/vnd.github+json",
+    };
+    let timeout = match request.accept {
+        ApiResponseFormat::Download => DOWNLOAD_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
     };
 
     let mut builder = http_client::Request::builder()
         .method(request.method)
         .uri(url.as_str())
         .follow_redirects(RedirectPolicy::FollowLimit(MAX_REDIRECTS))
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(timeout)
         .header("Authorization", format!("Bearer {token}"))
         .header("Accept", accept)
         .header("User-Agent", "mentenaz-forge");
@@ -1685,6 +1691,94 @@ pub async fn gh_get_issue(
     state: &GhState,
 ) -> Result<Issue, GhError> {
     fetch(state, requests::issue(owner, repo, number)).await
+}
+
+/// The answer to `request`, not remembered: for what is too big to keep.
+async fn download(state: &GhState, request: ApiRequest) -> Result<Vec<u8>, GhError> {
+    let (response, _) = send_once(state, &request, None).await?;
+    interpret_empty(&response)?;
+    Ok(response.body_bytes)
+}
+
+pub async fn gh_get_job_log(
+    owner: &str,
+    repo: &str,
+    job: u64,
+    state: &GhState,
+) -> Result<String, GhError> {
+    let bytes = download(state, requests::job_log(owner, repo, job)).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub async fn gh_download_artifact(
+    owner: &str,
+    repo: &str,
+    artifact: u64,
+    state: &GhState,
+) -> Result<Vec<u8>, GhError> {
+    download(state, requests::artifact_zip(owner, repo, artifact)).await
+}
+
+pub async fn gh_list_annotations(
+    owner: &str,
+    repo: &str,
+    job: u64,
+    state: &GhState,
+) -> Result<Vec<Annotation>, GhError> {
+    fetch(state, requests::job_annotations(owner, repo, job)).await
+}
+
+pub async fn gh_list_artifacts(
+    owner: &str,
+    repo: &str,
+    run: u64,
+    state: &GhState,
+) -> Result<Vec<Artifact>, GhError> {
+    #[derive(Deserialize)]
+    struct Answer {
+        artifacts: Vec<Artifact>,
+    }
+    let answer: Answer = fetch(state, requests::run_artifacts(owner, repo, run)).await?;
+    Ok(answer.artifacts)
+}
+
+pub async fn gh_cancel_run(
+    owner: &str,
+    repo: &str,
+    run: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::cancel_run(owner, repo, run)).await
+}
+
+pub async fn gh_rerun_run(
+    owner: &str,
+    repo: &str,
+    run: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::rerun_run(owner, repo, run)).await
+}
+
+pub async fn gh_rerun_job(
+    owner: &str,
+    repo: &str,
+    job: u64,
+    state: &GhState,
+) -> Result<(), GhError> {
+    perform(state, requests::rerun_job(owner, repo, job)).await
+}
+
+pub async fn gh_get_file_text(
+    owner: &str,
+    repo: &str,
+    path: &str,
+    ref_name: &str,
+    state: &GhState,
+) -> Result<String, GhError> {
+    let response = send(state, requests::file_text(owner, repo, path, ref_name)).await?;
+    interpret_empty(&response)?;
+    Ok(response.body)
 }
 
 /// The labels and assignees of an issue or pull request.

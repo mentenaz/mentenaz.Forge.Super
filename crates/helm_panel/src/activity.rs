@@ -107,22 +107,6 @@ impl HelmPanel {
     /// Clicking a run opens its live job-status flow graph as its own
     /// workspace tab (`select_workflow_run` → `WorkflowRunItem`), rather
     /// than a detail pane embedded in this panel.
-    pub(super) fn render_workflow_runs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        self.list_screen(
-            self.workflow_runs
-                .paged_status(|this, page, cx| this.load_workflow_runs_page(page, cx)),
-            &self.workflow_runs_list,
-            None,
-            ListLabels {
-                loading: "Loading workflow runs…",
-                error: "Failed to load workflow runs",
-                empty: "No workflow runs found",
-            },
-            |this, cx| this.load_workflow_runs_page(this.workflow_runs.page, cx),
-            cx,
-        )
-    }
-
     /// The Deployments screen.
     pub(super) fn render_deployments(&self, cx: &mut Context<Self>) -> impl IntoElement {
         self.list_screen(

@@ -195,31 +195,51 @@ pub fn workflow_run_row(ix: usize, run: &WorkflowRun, cx: &App) -> ListItem {
         "failure" | "cancelled" | "timed_out" => cx.theme().danger,
         _ => muted_foreground,
     };
-    ListItem::new(("helm-run", ix))
-        .child(
-            v_flex()
-                .gap_0p5()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(foreground)
-                        .child(run.name.clone()),
-                )
-                .child(div().text_xs().text_color(muted_foreground).child(format!(
-                    "#{} · {}",
-                    run.run_number,
-                    run.head_branch.clone().unwrap_or_default()
-                ))),
-        )
-        .suffix(move |_, _| {
-            div()
-                .text_xs()
-                .text_color(color)
-                .child(status_label.clone())
-        })
+    // The status sits inside the row's content: as a `suffix` it is pushed off
+    // the edge by a title too long for the row.
+    ListItem::new(("helm-run", ix)).child(
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(foreground)
+                            .child(if run.display_title.is_empty() {
+                                run.name.clone()
+                            } else {
+                                run.display_title.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted_foreground)
+                            .child(format!(
+                                "{} #{} · {}",
+                                run.name,
+                                run.run_number,
+                                run.head_branch.clone().unwrap_or_default()
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(color)
+                    .child(status_label),
+            ),
+    )
 }
 
 /// The theme color for a GitHub Actions status/conclusion pair.

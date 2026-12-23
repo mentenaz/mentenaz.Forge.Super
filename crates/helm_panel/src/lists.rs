@@ -230,11 +230,19 @@ pub(super) fn commits_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> 
 }
 
 pub(super) fn workflow_runs_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> ListView {
-    ListView::new(
-        |panel| &panel.workflow_runs,
-        workflow_run_row,
+    ListView::sectioned(
+        Vec::new(),
+        |panel, _| {
+            // `shown` only holds rows while the search box has text.
+            if panel.run_search.shown.is_empty() {
+                panel.workflow_runs.items.len()
+            } else {
+                panel.run_search.shown.len()
+            }
+        },
+        |panel, ix, cx| Some(workflow_run_row(ix.row, panel.listed_run(ix.row)?, cx)),
         |this, ix, window, cx| {
-            if let Some(run) = this.workflow_runs.items.get(ix).cloned() {
+            if let Some(run) = this.listed_run(ix.row).cloned() {
                 this.select_workflow_run(run, window, cx);
             }
         },

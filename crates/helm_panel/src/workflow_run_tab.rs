@@ -1,30 +1,43 @@
 //! The workflow-run tab: one GitHub Actions run opened as its own workspace
 //! tab, with its jobs drawn as a graph and polled until the run finishes.
 
-use super::*;
+mod details;
+mod pipeline;
 
-/// `WorkflowRunItem`'s job-node body — `gpui_flow`'s built-in fallback
-/// renderer (used whenever a node has no `node_type`/registered renderer,
-/// which every job node here doesn't) hardcodes `text_color(0x1a1a1a)`, a
-/// near-black that's invisible against a dark theme's `node_bg_color`
-/// (`cx.theme().popover`, set on this graph) — hence job names not being
-/// visible. Same `popover_foreground` theme color `designer_panel::render_leaf`
-/// uses for its own leaf nodes against the identical `popover` background.
+use super::*;
+use details::{Details, duration};
+use gpui_component::resizable::{h_resizable, resizable_panel};
+use gpui_flow::{FlowEdge, HandleDef, HandlePosition, Minimap};
+use helm_backend::github::gh_get_file_text;
+
+/// A job's box in the graph: its name over how it went. The graph's own
+/// renderer draws near-black text, unreadable on a dark theme.
 pub(super) fn render_workflow_job_node(
     node: &FlowNode,
     _window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    div()
+    let (name, state) = node.label.split_once('\n').unwrap_or((&node.label, ""));
+    v_flex()
         .size_full()
-        .flex()
         .items_center()
         .justify_center()
         .px_2()
-        .text_sm()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(cx.theme().popover_foreground)
-        .child(node.label.to_string())
+        .child(
+            div()
+                .max_w_full()
+                .truncate()
+                .text_sm()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(cx.theme().popover_foreground)
+                .child(name.to_string()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(state.to_string()),
+        )
         .into_any_element()
 }
 
@@ -52,25 +65,22 @@ pub(super) fn open_workflow_run_tab(
     if let Some(existing) = existing {
         workspace.activate_item(&existing, true, true, window, cx);
     } else {
-        let tab = cx.new(|cx| WorkflowRunItem::new(run, owner, repo_name, gh_state, cx));
+        let handle = workspace.weak_handle();
+        let tab = cx.new(|cx| WorkflowRunItem::new(run, owner, repo_name, gh_state, handle, cx));
         workspace.add_item_to_active_pane(Box::new(tab), None, true, window, cx);
     }
 }
 
-/// A single workflow run's live job-status flow graph, opened as its own
-/// workspace tab from `HelmPanel::select_workflow_run` rather than embedded
-/// in the panel — one node per job (`sync_flow_nodes`), colored by status
-/// (`workflow_status_color`/`FlowNode::accent_border`: "a running/succeeded/
-/// failed node in a workflow executor sets a raw color; this crate just
-/// draws it"). No edges: the jobs API doesn't expose each job's `needs:`
-/// dependencies (only the workflow YAML does), so nodes are laid out
-/// left-to-right in API order instead.
+/// A single workflow run as its own workspace tab: its jobs as a graph, each
+/// waiting on what its workflow file says it needs, and a pane for what the
+/// selected job or the run has to say.
 pub(super) struct WorkflowRunItem {
     pub(super) run: WorkflowRun,
     pub(super) jobs: Vec<WorkflowJob>,
     pub(super) flow_state: Entity<FlowState>,
     pub(super) graph: Entity<FlowGraph>,
     pub(super) controls: Entity<Controls>,
+    minimap: Entity<Minimap>,
     pub(super) load_state: LoadState,
     pub(super) error_msg: String,
     /// Re-fetches `run`/`jobs` every few seconds for as long as the run's
@@ -82,6 +92,13 @@ pub(super) struct WorkflowRunItem {
     pub(super) repo_name: String,
     pub(super) gh_state: Arc<GhState>,
     pub(super) focus_handle: FocusHandle,
+    workspace: WeakEntity<Workspace>,
+    details: Details,
+    /// The workflow file's text, which says what waits for what.
+    workflow: Option<String>,
+    /// The jobs the graph was last laid out for.
+    drawn: Vec<u64>,
+    _selection: Subscription,
 }
 
 impl WorkflowRunItem {
@@ -90,9 +107,30 @@ impl WorkflowRunItem {
         owner: String,
         repo_name: String,
         gh_state: Arc<GhState>,
+        workspace: WeakEntity<Workspace>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = cx.new(|_| FlowState::new(Vec::new(), Vec::new()));
+        let state = cx.new(|_| {
+            let mut state = FlowState::new(Vec::new(), Vec::new());
+            // Far enough out to see a wide pipeline.
+            state.min_zoom = 0.3;
+            state
+        });
+        // Clicking a job selects its node: that opens its pane.
+        let selection = cx.observe(&state, |this, state, cx| {
+            let selected = state
+                .read(cx)
+                .nodes
+                .iter()
+                .find(|node| node.selected)
+                .and_then(|node| node.id.parse::<u64>().ok());
+            if selected != this.details.selected {
+                this.details.selected = selected;
+                if let Some(job) = selected {
+                    this.show_job(job, cx);
+                }
+            }
+        });
         let graph = cx.new(|cx| {
             FlowGraph::new(state.clone(), cx)
                 .bg_color(hex(cx.theme().sidebar))
@@ -102,12 +140,18 @@ impl WorkflowRunItem {
                 .default_renderer(render_workflow_job_node)
         });
         let controls = cx.new(|_| Controls::new(state.clone()));
+        let minimap = cx.new(|cx| {
+            let mut minimap = Minimap::new(state.clone());
+            minimap.theme_colors(cx.theme().popover.opacity(0.85), cx.theme().border);
+            minimap
+        });
         let mut this = Self {
             run,
             jobs: Vec::new(),
             flow_state: state,
             graph,
             controls,
+            minimap,
             load_state: LoadState::Idle,
             error_msg: String::new(),
             poll: None,
@@ -115,9 +159,51 @@ impl WorkflowRunItem {
             repo_name,
             gh_state,
             focus_handle: cx.focus_handle(),
+            workspace,
+            details: Details::default(),
+            workflow: None,
+            drawn: Vec::new(),
+            _selection: selection,
         };
         this.poll_jobs(cx);
+        this.fetch_workflow(cx);
         this
+    }
+
+    /// Fetches the workflow file as it was for this run. Without it the jobs
+    /// still show, only with no lines between them.
+    fn fetch_workflow(&mut self, cx: &mut Context<Self>) {
+        // A reusable workflow's path ends in "@ref".
+        let path = self
+            .run
+            .path
+            .split('@')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        if path.is_empty() {
+            return;
+        }
+        let sha = self.run.head_sha.clone();
+        let (owner, name, state) = (
+            self.owner.clone(),
+            self.repo_name.clone(),
+            self.gh_state.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let text =
+                on_tokio(async move { gh_get_file_text(&owner, &name, &path, &sha, &state).await })
+                    .await;
+            this.update(cx, |this, cx| {
+                if let Some(text) = text.log_err() {
+                    this.workflow = Some(text);
+                    this.drawn.clear();
+                    this.sync_flow_nodes(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Fetches this run's own status plus its jobs/steps, applies them to
@@ -165,6 +251,9 @@ impl WorkflowRunItem {
                     .update(cx, |this, cx| {
                         match run_result {
                             Ok(updated_run) => {
+                                if updated_run.run_attempt != this.run.run_attempt {
+                                    this.details.forget_attempt();
+                                }
                                 is_completed = updated_run.status == "completed";
                                 this.run = updated_run;
                                 this.load_state = LoadState::Idle;
@@ -178,6 +267,7 @@ impl WorkflowRunItem {
                         if let Ok(jobs) = jobs_result {
                             this.jobs = jobs;
                             this.sync_flow_nodes(cx);
+                            this.fetch_details(cx);
                         }
                         cx.notify();
                     })
@@ -192,42 +282,69 @@ impl WorkflowRunItem {
         }));
     }
 
-    /// Pushes `jobs`' current status onto `flow_state`'s nodes — one node
-    /// per job. Mutates existing nodes in place and appends new ones as
-    /// jobs appear, rather than rebuilding the whole node list, so a user's
-    /// pan/zoom isn't reset on every 8s poll tick — only fits the view the
-    /// first time real jobs appear.
+    /// Pushes the jobs onto the graph. It is laid out again only when the
+    /// jobs change, so that the 8 second refresh does not undo the user's
+    /// panning and zooming.
     pub(super) fn sync_flow_nodes(&mut self, cx: &mut Context<Self>) {
-        let jobs = self.jobs.clone();
-        let colors: Vec<u32> = jobs
+        let now = chrono::Utc::now().timestamp();
+        let looks: Vec<(u32, SharedString)> = self
+            .jobs
             .iter()
-            .map(|job| hex(workflow_status_color(cx, &job.status, &job.conclusion)))
+            .map(|job| {
+                let color = hex(workflow_status_color(cx, &job.status, &job.conclusion));
+                let outcome = job.conclusion.as_deref().unwrap_or(&job.status);
+                let took = duration(job.started_at.as_deref(), job.completed_at.as_deref(), now);
+                let gap = if took.is_empty() { "" } else { " · " };
+                let label = format!("{}\n{}{gap}{took}", job.name, outcome.replace('_', " "));
+                (color, label.into())
+            })
             .collect();
-        let flow_state = self.flow_state.clone();
+        let ids: Vec<u64> = self.jobs.iter().map(|job| job.id).collect();
+        let names: Vec<&str> = self.jobs.iter().map(|job| job.name.as_str()).collect();
+        let placed = (ids != self.drawn).then(|| pipeline::place(&names, self.workflow.as_deref()));
 
-        flow_state.update(cx, |state, cx| {
-            let was_empty = state.nodes.is_empty();
-            for (ix, job) in jobs.iter().enumerate() {
-                let id: NodeId = job.id.to_string().into();
-                let color = colors[ix];
-                if let Some(node) = state.nodes.iter_mut().find(|n| n.id == id) {
-                    node.accent_border = Some(color);
-                } else {
-                    let x = ix as f32 * 220.0;
-                    state.nodes.push(
-                        FlowNode::new(id, x, 0.0)
-                            .label(job.name.clone())
-                            .size(180.0, 70.0)
-                            .accent_border(color),
-                    );
-                }
+        self.flow_state.update(cx, |state, cx| {
+            if let Some(placed) = &placed {
+                state.nodes = ids
+                    .iter()
+                    .zip(&placed.positions)
+                    .map(|(id, (x, y))| {
+                        let mut node = FlowNode::new(id.to_string(), *x, *y)
+                            .size(210.0, 70.0)
+                            .handles(vec![
+                                HandleDef::target(HandlePosition::Left).connectable(false),
+                                HandleDef::source(HandlePosition::Right).connectable(false),
+                            ]);
+                        // The graph shows a run: nothing in it is the user's
+                        // to delete or join up.
+                        node.deletable = false;
+                        node.connectable = false;
+                        node
+                    })
+                    .collect();
+                state.edges = placed
+                    .edges
+                    .iter()
+                    .map(|(from, to)| {
+                        let (from, to) = (ids[*from].to_string(), ids[*to].to_string());
+                        let mut edge = FlowEdge::new(format!("{from}-{to}"), from, to);
+                        edge.deletable = false;
+                        edge.selectable = false;
+                        edge
+                    })
+                    .collect();
+            }
+            for (node, (color, label)) in state.nodes.iter_mut().zip(looks) {
+                node.accent_border = Some(color);
+                node.label = label;
             }
             state.rebuild_lookup();
-            if was_empty && !state.nodes.is_empty() {
-                state.fit_view(60.0, 900.0, 400.0);
+            if placed.is_some() && !state.nodes.is_empty() {
+                state.request_fit(60.0);
             }
             cx.notify();
         });
+        self.drawn = ids;
     }
 }
 
@@ -251,7 +368,11 @@ impl Render for WorkflowRunItem {
             .unwrap_or_else(|| self.run.status.clone());
         let run_color = workflow_status_color(cx, &self.run.status, &self.run.conclusion);
         let open_url = self.run.html_url.clone();
-        let run_name = self.run.name.clone();
+        let run_name = if self.run.display_title.is_empty() {
+            self.run.name.clone()
+        } else {
+            format!("{} · {}", self.run.name, self.run.display_title)
+        };
         let run_number = self.run.run_number;
         let head_branch = self.run.head_branch.clone().unwrap_or_default();
 
@@ -266,10 +387,27 @@ impl Render for WorkflowRunItem {
                     .gap_2()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
                             .font_semibold()
                             .text_color(foreground)
                             .child(run_name),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("workflow-run-details")
+                            .outline()
+                            .xsmall()
+                            .label("Run details")
+                            .on_click(cx.listener(|this, _, _, cx| this.show_run(cx))),
+                    )
+                    .child(
+                        Button::new("workflow-run-refresh")
+                            .ghost()
+                            .xsmall()
+                            .label("Refresh")
+                            .on_click(cx.listener(|this, _, _, cx| this.poll_jobs(cx))),
                     )
                     .child(
                         Button::new("workflow-run-open-browser")
@@ -372,24 +510,43 @@ impl Render for WorkflowRunItem {
                 .into_any_element();
         }
 
+        let graph = div()
+            .relative()
+            .size_full()
+            .child(self.graph.clone())
+            .child(
+                div()
+                    .absolute()
+                    .bottom(gpui::px(12.))
+                    .left(gpui::px(12.))
+                    .child(self.controls.clone()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(gpui::px(12.))
+                    .right(gpui::px(12.))
+                    .child(self.minimap.clone()),
+            );
+        let body = match self.details.open {
+            Some(pane) => h_resizable("workflow-run-body")
+                .child(resizable_panel().child(graph))
+                .child(
+                    resizable_panel()
+                        .size(px(460.))
+                        .size_range(px(320.)..px(900.))
+                        .flex_none()
+                        .child(self.render_pane(pane, cx)),
+                )
+                .into_any_element(),
+            None => graph.into_any_element(),
+        };
+
         v_flex()
             .size_full()
             .child(header)
             .child(divider())
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .w_full()
-                    .child(self.graph.clone())
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(gpui::px(12.))
-                            .left(gpui::px(12.))
-                            .child(self.controls.clone()),
-                    ),
-            )
+            .child(div().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
     }
 }
