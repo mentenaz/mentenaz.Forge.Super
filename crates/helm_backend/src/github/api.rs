@@ -556,7 +556,7 @@ pub async fn gh_search_refs(
 
 /// Sends a request whose answer carries nothing worth reading. GitHub
 /// replies 204 with an empty body to most deletes and some updates.
-async fn perform(state: &GhState, request: ApiRequest) -> Result<(), GhError> {
+pub(super) async fn perform(state: &GhState, request: ApiRequest) -> Result<(), GhError> {
     interpret_empty(&send(state, request).await?)
 }
 

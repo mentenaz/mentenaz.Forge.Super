@@ -138,10 +138,16 @@ pub fn org_members(org: &str) -> ApiRequest {
 
 // ── Repositories ───────────────────────────────────────────────────────
 
+/// Stands for the repositories others have added the user to. No login can
+/// hold a colon, so it cannot be taken for an organisation.
+pub const SHARED_REPOS: &str = ":shared";
+
 /// The repositories of `owner`. `"self"` means the signed-in user's own.
 pub fn repos(owner: &str) -> ApiRequest {
     if owner == "self" {
         get("/user/repos?per_page=100&sort=updated&affiliation=owner".to_string())
+    } else if owner == SHARED_REPOS {
+        get("/user/repos?per_page=100&sort=updated&affiliation=collaborator".to_string())
     } else {
         get(format!(
             "/orgs/{}/repos?per_page=100&sort=updated",
@@ -1069,6 +1075,29 @@ pub fn rerun_run(owner: &str, name: &str, run: u64) -> ApiRequest {
     )
 }
 
+/// Starts a workflow that allows it (`on: workflow_dispatch`).
+pub fn dispatch_workflow(
+    owner: &str,
+    name: &str,
+    workflow: &str,
+    ref_name: &str,
+    inputs: Vec<(String, String)>,
+) -> ApiRequest {
+    let inputs: serde_json::Map<String, Value> = inputs
+        .into_iter()
+        .map(|(name, value)| (name, Value::String(value)))
+        .collect();
+    with_body(
+        "POST",
+        repo_path(
+            owner,
+            name,
+            &format!("/actions/workflows/{}/dispatches", seg(workflow)),
+        ),
+        json!({ "ref": ref_name, "inputs": inputs }),
+    )
+}
+
 /// Runs one job again, and those that depend on it.
 pub fn rerun_job(owner: &str, name: &str, job: u64) -> ApiRequest {
     with_body(
@@ -1342,6 +1371,10 @@ mod tests {
         assert_eq!(
             line(&repos("self")),
             "GET /user/repos?per_page=100&sort=updated&affiliation=owner"
+        );
+        assert_eq!(
+            line(&repos(SHARED_REPOS)),
+            "GET /user/repos?per_page=100&sort=updated&affiliation=collaborator"
         );
         assert_eq!(
             line(&repos("mentenaz")),

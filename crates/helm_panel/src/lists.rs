@@ -27,7 +27,8 @@ pub(super) fn repos_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> Li
         |panel, _| panel.repos_shown.len(),
         |panel, ix, cx| {
             let repo = panel.repos.items.get(*panel.repos_shown.get(ix.row)?)?;
-            Some(repos::repo_row(ix.row, repo, cx))
+            let shared = panel.selected_org.is_none() && panel.repos_shared;
+            Some(repos::repo_row(ix.row, repo, shared, cx))
         },
         |this, ix, _, cx| {
             let repo = this
@@ -128,9 +129,19 @@ pub(super) fn inbox_list(window: &mut Window, cx: &mut Context<HelmPanel>) -> Li
         |panel, _| panel.inbox.rows(),
         move |panel, ix, cx| {
             if panel.inbox.on_notifications() {
-                return panel.inbox.notifications.items.get(ix.row).map(|notification| {
-                    inbox_notifications::notification_card(ix.row, notification, weak.clone(), cx)
-                });
+                return panel
+                    .inbox
+                    .notifications
+                    .items
+                    .get(ix.row)
+                    .map(|notification| {
+                        inbox_notifications::notification_card(
+                            ix.row,
+                            notification,
+                            weak.clone(),
+                            cx,
+                        )
+                    });
             }
             let item = panel.inbox.shown().items.get(ix.row)?;
             Some(inbox_card::inbox_card(ix.row, item, panel.inbox.tab(), cx))

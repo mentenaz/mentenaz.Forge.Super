@@ -42,6 +42,7 @@ mod pull_update;
 mod pull_reviews;
 mod pulls;
 mod reactions;
+mod run_dispatch;
 mod run_search;
 mod review_threads;
 mod shortcodes;
@@ -351,6 +352,8 @@ pub struct HelmPanel {
     repos_shown: Vec<usize>,
     /// The page of matching repositories on screen, counting from 1.
     repos_page: u32,
+    /// The "Shared with me" tab of the user's own repository list is chosen.
+    repos_shared: bool,
     repos_last_page: u32,
     repos_list: ListView,
     /// The sections of the repository that is open.
@@ -626,6 +629,7 @@ impl HelmPanel {
                 repos: Section::default(),
                 repos_shown: Vec::new(),
                 repos_page: 1,
+                repos_shared: false,
                 repos_last_page: 1,
                 repos_list: lists::repos_list(window, cx),
                 repo_sections_list: lists::repo_sections_list(window, cx),
@@ -898,6 +902,7 @@ impl Render for HelmPanel {
         }
         if self.screen == HelmScreen::WorkflowRuns {
             self.filter_runs(cx);
+            self.watch_runs(cx);
         }
         if self.screen == HelmScreen::RepoList {
             let query = self.repo_search.read(cx).value().to_string();

@@ -123,6 +123,7 @@ impl HelmPanel {
         self.inbox = Default::default();
         self.repos.clear();
         self.repos_page = 1;
+        self.repos_shared = false;
         self.github_search_results.clear();
         self.github_search_query.clear();
         self.branches.clear();
