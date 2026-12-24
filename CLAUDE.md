@@ -165,6 +165,11 @@ older than `parse_build_number` in `release_check.rs`, because a copy on the old
 could not read `v<version>`, and refuses a build that is not newer than the existing
 stable release, so `/releases/latest` never moves backwards.
 
+The promotion's last job submits the stable release to winget (`Mentenaz.Forge.Super`) as a
+pull request to `microsoft/winget-pkgs`, using the `WINGET_TOKEN` secret and the `mentenaz`
+fork. A failure there leaves the release as it is; re-run the failed job. winget offers the
+version only after Microsoft's checks and a moderator's approval.
+
 - The `N` in the tag is the fourth part of the installer version
   (`1.27.0.N`), which winget and Windows compare, so tag numbers must only
   go up. `RELEASE_VERSION` stays the crate version.
