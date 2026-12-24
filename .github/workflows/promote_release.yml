@@ -17,6 +17,11 @@
 # It is also what makes the .dmg, .deb and .exe that were tested the ones the
 # homepage and the update check point at: the files are copied byte for byte,
 # so the attested checksums do not change.
+#
+# Last, the stable release is submitted to winget (Mentenaz.Forge.Super) as a
+# pull request to microsoft/winget-pkgs, from the owner's fork of that
+# repository. Edge builds are never submitted. It needs the WINGET_TOKEN
+# secret: a classic token with the public_repo and workflow scopes.
 name: Promote release
 
 on:
@@ -44,6 +49,8 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      stable: ${{ steps.version.outputs.stable }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -263,3 +270,30 @@ jobs:
             -H "Content-Type: application/json" \
             --data "$payload"
           echo
+
+  # A job of its own: a failure here shows on the run but changes nothing about
+  # the release, and "Re-run failed jobs" submits it again. It has to be part
+  # of this workflow, because a release created with the workflow token does
+  # not start other workflows.
+  winget:
+    needs: promote
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # A fork that has fallen far behind can make the submission fail.
+      - name: Sync the winget-pkgs fork
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: gh repo sync "$env:GITHUB_REPOSITORY_OWNER/winget-pkgs" --source microsoft/winget-pkgs --branch master
+
+      # Starts from the manifest winget already has and fills in the version,
+      # installer URL, hash and release notes from the GitHub release.
+      - name: Submit to winget
+        uses: vedantmgoyal9/winget-releaser@19e706d4c9121098010096f9c495a70a7518b30f
+        with:
+          identifier: Mentenaz.Forge.Super
+          release-tag: ${{ needs.promote.outputs.stable }}
+          installers-regex: 'Mentenaz-Forge-Super-x86_64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
