@@ -1232,12 +1232,12 @@ impl PickerDelegate for DebugDelegate {
                 .collect();
 
             let matches = fuzzy::match_strings(
-                &candidates,
+                Arc::new(candidates),
                 &query,
                 true,
                 true,
                 1000,
-                &Default::default(),
+                Default::default(),
                 cx.background_executor().clone(),
             )
             .await;

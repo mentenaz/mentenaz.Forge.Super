@@ -9,7 +9,7 @@ mod extension_store_test;
 use anyhow::{Context as _, Result, anyhow, bail};
 use async_compression::futures::bufread::GzipDecoder;
 use async_tar::Archive;
-use client::{Client, proto, telemetry::Telemetry};
+use client::{Client, proto, telemetry::Telemetry, zed_urls::ApiUrlExt as _};
 use cloud_api_types::{ExtensionMetadata, ExtensionProvides, GetExtensionsResponse};
 use collections::{BTreeMap, BTreeSet, FxHashSet, HashMap, HashSet, btree_map};
 pub use extension::ExtensionManifest;
@@ -522,7 +522,7 @@ impl ExtensionStore {
                 load_initial_extensions.await;
 
                 let mut index_changed = false;
-                let mut debounce_timer = cx.background_spawn(futures::future::pending()).fuse();
+                let mut debounce_timer = futures::future::Fuse::terminated();
 
                 loop {
                     select_biased! {

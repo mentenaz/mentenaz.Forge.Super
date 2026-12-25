@@ -211,8 +211,10 @@ members = [
     "crates/rust_panel",
     "crates/sandbox",
     "crates/sandbox_linux",
+    "crates/sandbox_linux_test",
     "crates/scaffold_panel",
     "crates/schema_generator",
+    "crates/screen_capture",
     "crates/script_runner_panel",
     "crates/search",
     "crates/session",
@@ -414,10 +416,10 @@ go_to_line = { path = "crates/go_to_line" }
 google_ai = { path = "crates/google_ai" }
 gpui_android = { path = "crates/gpui_android" }
 gpui_flow = { path = "crates/gpui_flow" }
-gpui-base = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
-gpui-component = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
-gpui-component-assets = { package = "gpui-kit-assets", git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
-gpui-component-macros = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "1a68b09aa4d6ae22d27b0a6fc1dca6042e22c58b" }
+gpui-base = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "65d198bf4edb864a9c1e6707c8f00b8b98878936" }
+gpui-component = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "65d198bf4edb864a9c1e6707c8f00b8b98878936" }
+gpui-component-assets = { package = "gpui-kit-assets", git = "https://github.com/mentenaz/gpui-kit.git", rev = "65d198bf4edb864a9c1e6707c8f00b8b98878936" }
+gpui-component-macros = { git = "https://github.com/mentenaz/gpui-kit.git", rev = "65d198bf4edb864a9c1e6707c8f00b8b98878936" }
 gpui_tokio = { path = "crates/gpui_tokio" }
 grammars = { path = "crates/grammars" }
 hang_telemetry = { path = "crates/hang_telemetry" }
@@ -519,6 +521,7 @@ rust_panel = { path = "crates/rust_panel" }
 sandbox = { path = "crates/sandbox" }
 sandbox_linux = { path = "crates/sandbox_linux" }
 scaffold_panel = { path = "crates/scaffold_panel" }
+screen_capture = { path = "crates/screen_capture" }
 script_runner_panel = { path = "crates/script_runner_panel" }
 search = { path = "crates/search" }
 session = { path = "crates/session" }
@@ -590,25 +593,25 @@ ztracing_macro = { path = "crates/ztracing_macro" }
 # and two upstream fixes Android needs (the priority queue on every target, and touch
 # timestamps). To move to a newer Zed, rebuild that branch on the new pin and change every `rev`.
 
-gpui = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376", default-features = false }
-gpui_macros = { package = "gpui-macros", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376", default-features = false }
-gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-http_client = { package = "gpui_http_client", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-refineable = { package = "gpui_refineable", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-sum_tree = { package = "gpui_sum_tree", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f", default-features = false, features = ["image"] }
+gpui_macros = { package = "gpui-macros", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f", default-features = false }
+gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+http_client = { package = "gpui_http_client", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+refineable = { package = "gpui_refineable", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+sum_tree = { package = "gpui_sum_tree", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
 # Names our own crates (gpui_android, the component gallery) already use, kept as aliases so
 # their code does not change.
-gpui_web = { package = "gpui_platform_web", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376", default-features = false }
-gpui_wgpu = { package = "gpui_renderer_wgpu", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-scheduler = { package = "gpui_scheduler", git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui_web = { package = "gpui_platform_web", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f", default-features = false }
+gpui_wgpu = { package = "gpui_renderer_wgpu", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+scheduler = { package = "gpui_scheduler", git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
 
 #
 # External crates
 #
 
-agent-client-protocol = { version = "=5.8.0", features = ["schemars", "unstable", "unstable_protocol_v2"] }
+agent-client-protocol = { version = "=5.10.0", features = ["schemars", "unstable", "unstable_protocol_v2"] }
 aho-corasick = "1.1"
 alacritty_terminal = { git = "https://github.com/zed-industries/alacritty", rev = "4c129667ce56611becdc82de6e28218c80e2e88f" }
 forge-scaffold = { git = "https://github.com/mentenaz/Forge.Scaffold.SDK", tag = "v0.4.0-alpha.1" }
@@ -670,6 +673,7 @@ backtrace = "0.3"
 base64 = "0.22"
 betlang = "0.1.1"
 bitflags = "2.6.0"
+block2 = "0.6"
 brush-parser = "0.3"
 bytes = "1.0"
 cargo_metadata = "0.23"
@@ -794,7 +798,11 @@ nanoid = "0.4"
 nbformat = "3.0.0"
 nix = "0.30"
 nucleo = { package = "nucleo-matcher", version = "0.3" }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
+objc2-core-graphics = { version = "=0.3.2", default-features = false }
+objc2-core-media = { version = "=0.3.2", default-features = false }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSArray",
@@ -820,6 +828,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "objc2-core-foundation",
     "std",
 ] }
+objc2-screen-capture-kit = { version = "=0.3.2", default-features = false }
 octocrab = { version = "0.49", default-features = false }
 ordered-float = "5"
 palette = { version = "0.7.5", default-features = false, features = ["std"] }
@@ -864,7 +873,7 @@ reqwest = { git = "https://github.com/zed-industries/reqwest.git", rev = "33bc76
     "socks",
     "stream",
 ], package = "zed-reqwest", version = "0.12.15-zed" }
-rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "pkcs1v15", "std"] }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "getrandom", "std"] }
 jupyter-zmq-client = { version = "3.0.0", default-features = false, features = [
     "async-dispatcher-runtime", "aws-lc-rs"
 ] }
@@ -936,7 +945,7 @@ tokio-util = { version = "0.7", features = ["compat"] }
 toml = { version = "0.9", default-features = false, features = ["std", "serde", "parse"] }
 toml_edit = { version = "0.22", default-features = false, features = ["parse"] }
 tower-http = "0.4.4"
-tree-sitter = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
+tree-sitter = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
 tracing = "0.1.40"
 tracing-subscriber = "0.3"
 tree-sitter-bash = "0.25.1"
@@ -968,7 +977,7 @@ unicode-width = "0.2"
 unindent = "0.2.0"
 url = "2.2"
 urlencoding = "2.1.2"
-usvg = { version = "0.49", default-features = false, features = ["svgz"] }
+usvg = { version = "0.51", default-features = false, features = ["svgz"] }
 uuid = { version = "1.1", features = ["serde"] }
 vte = { version = "0.15.0", features = ["ansi"] }
 walkdir = "2.5"
@@ -1020,30 +1029,30 @@ features = [
 ]
 
 [patch.crates-io]
-gpui = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui-macros = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_platform_apple = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_platform_web = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_sum_tree = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_refineable = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_http_client = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_scheduler = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
-gpui_renderer_wgpu = { git = "https://github.com/mentenaz/gpui", rev = "8c1b2d3e93f910f1ce31328ceb136640525ca376" }
+gpui = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui-macros = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_platform = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_platform_apple = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_platform_web = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_sum_tree = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_shared_string = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_util = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_refineable = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_http_client = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_scheduler = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
+gpui_renderer_wgpu = { git = "https://github.com/mentenaz/gpui", rev = "e3e510784b07f581ee29936e4de624d29289e06f" }
 # Unify `tree_sitter_language::LanguageFn` between crates.io grammar crates and
 # the git tree-sitter above; two instances of the crate would make grammar
 # constants type-incompatible with `tree_sitter::Language`.
-tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
+tree-sitter-language = { git = "https://github.com/tree-sitter/tree-sitter", rev = "80e2aa24464f4388d5436f9f13cd02bb46f0ff9c" }
 async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "38a7dba2fd347920788adf3d7b69e87b393af757" }
 windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-livekit = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "fbda05eb278b4a7c5be8fc9b2a92e9b62e732236" }
-libwebrtc = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "fbda05eb278b4a7c5be8fc9b2a92e9b62e732236" }
+livekit = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "a1c367fec63da2191b6fadbf82f9f0486c01e69d" }
+libwebrtc = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "a1c367fec63da2191b6fadbf82f9f0486c01e69d" }
 notify = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
 notify-types = { git = "https://github.com/zed-industries/notify", rev = "d842f16b2716bd60f09caf3ae3a894237ab38f54" }
-webrtc-sys = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "fbda05eb278b4a7c5be8fc9b2a92e9b62e732236" }
+webrtc-sys = { git = "https://github.com/zed-industries/livekit-rust-sdks", rev = "a1c367fec63da2191b6fadbf82f9f0486c01e69d" }
 # Avoid panicking when a failed EGL call reports EGL_SUCCESS.
 # https://github.com/timothee-haudebourg/khronos-egl/pull/37
 khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }

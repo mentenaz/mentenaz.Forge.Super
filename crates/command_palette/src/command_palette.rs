@@ -622,7 +622,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                     .collect::<Vec<_>>();
 
                 let mut matches = fuzzy_nucleo::match_strings_async(
-                    &candidates,
+                    Arc::new(candidates),
                     &query,
                     fuzzy_nucleo::StringMatchOptions {
                         max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),

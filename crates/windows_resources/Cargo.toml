@@ -18,6 +18,6 @@ edition-zed = ["app_names/edition-zed"]
 edition-super = ["app_names/edition-super"]
 edition-lite = ["app_names/edition-lite"]
 
-[target.'cfg(target_os = "windows")'.dependencies]
+[dependencies]
 app_names.workspace = true
 embed-resource = "3.0"

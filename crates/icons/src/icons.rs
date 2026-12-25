@@ -177,7 +177,6 @@ pub enum IconName {
     Hash,
     HistoryRerun,
     Image,
-    Inception,
     Info,
     Json,
     Keyboard,
