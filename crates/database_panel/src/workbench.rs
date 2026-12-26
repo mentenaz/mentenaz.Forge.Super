@@ -233,8 +233,9 @@ pub(crate) struct WorkbenchState {
     catalog: Catalog,
     /// Moves the caret to a snippet's marker after it is inserted.
     _rewind_subscription: Subscription,
-    /// Runs the query on Ctrl+Enter (Cmd+Enter on macOS).
-    _run_subscription: Subscription,
+    /// Runs the query on Ctrl+Enter (Cmd+Enter on macOS) and saves the
+    /// editor's text as it changes.
+    _editor_subscription: Subscription,
     running: bool,
     result: Option<Result<Rc<QueryResult>, String>>,
     /// Kept across runs; it is handed each new result.
@@ -295,8 +296,10 @@ impl DatabasePanel {
             rewind: rewind.clone(),
             dialect,
         });
+        let draft = self.workbench_drafts.get(key).cloned().unwrap_or_default();
         let editor = cx.new(|cx| {
             let mut editor = EditorState::new(window, cx)
+                .default_value(draft)
                 .language("sql")
                 .line_number(true)
                 .soft_wrap(false)
@@ -330,15 +333,20 @@ impl DatabasePanel {
                     });
                 });
             });
-        let run_key = key.clone();
-        let run_subscription = cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter {
-                secondary: true, ..
-            } = event
-            {
-                this.run_workbench_query(run_key.clone(), cx);
-            }
-        });
+        let editor_key = key.clone();
+        let editor_subscription = cx.subscribe(
+            &editor,
+            move |this, editor, event: &InputEvent, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => this.run_workbench_query(editor_key.clone(), cx),
+                InputEvent::Change => {
+                    let text = editor.read(cx).value().to_string();
+                    this.set_workbench_draft(editor_key.clone(), text, cx);
+                }
+                _ => {}
+            },
+        );
         let grid = cx.new(|cx| TableState::new(ResultGrid::default(), window, cx));
         let history = self.workbench_history.get(key).cloned().unwrap_or_default();
         self.workbenches.insert(
@@ -347,7 +355,7 @@ impl DatabasePanel {
                 editor,
                 catalog,
                 _rewind_subscription: rewind_subscription,
-                _run_subscription: run_subscription,
+                _editor_subscription: editor_subscription,
                 running: false,
                 result: None,
                 grid,
@@ -462,8 +470,10 @@ impl DatabasePanel {
     ) {
         if let Some(workbench) = self.workbenches.get(key) {
             workbench.editor.update(cx, |editor, cx| {
-                editor.set_value(sql, window, cx);
+                editor.set_value(sql.clone(), window, cx);
             });
+            // `set_value` reports no change, so the draft is saved here.
+            self.set_workbench_draft(key.clone(), sql, cx);
         }
     }
 
@@ -1018,6 +1028,48 @@ impl DatabasePanel {
             .into_any_element()
     }
 
+    fn set_workbench_draft(&mut self, key: SchemaKey, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            self.workbench_drafts.remove(&key);
+        } else {
+            self.workbench_drafts.insert(key, text);
+        }
+        self.persist_workbench_drafts(cx);
+    }
+
+    /// Writes every workbench's editor text after a short pause in typing.
+    pub(crate) fn persist_workbench_drafts(&mut self, cx: &mut Context<Self>) {
+        let kvp = db::kvp::KeyValueStore::global(cx);
+        self._workbench_drafts_task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(workspace::SERIALIZATION_THROTTLE_TIME)
+                .await;
+            // Read after the pause, so typing does not copy the text each key.
+            let Ok(json) = this.read_with(cx, |this, _| drafts_to_json(&this.workbench_drafts))
+            else {
+                return;
+            };
+            cx.background_spawn(async move {
+                kvp.write_kvp(DATABASE_WORKBENCH_DRAFTS_KVP_KEY.to_string(), json?)
+                    .await?;
+                anyhow::Ok(())
+            })
+            .await
+            .ok();
+        });
+    }
+
+    pub(crate) fn load_persisted_workbench_drafts(
+        cx: &App,
+    ) -> std::collections::HashMap<SchemaKey, String> {
+        db::kvp::KeyValueStore::global(cx)
+            .read_kvp(DATABASE_WORKBENCH_DRAFTS_KVP_KEY)
+            .ok()
+            .flatten()
+            .map(|json| drafts_from_json(&json))
+            .unwrap_or_default()
+    }
+
     /// Persists `self.workbench_history` — every `(connection, database)`'s
     /// past statements, not just currently-open workbenches' — after a
     /// short debounce, mirroring `persist_schema_cache`.
@@ -1071,6 +1123,38 @@ impl DatabasePanel {
 }
 
 const DATABASE_WORKBENCH_HISTORY_KVP_KEY: &str = "database-panel-workbench-history";
+const DATABASE_WORKBENCH_DRAFTS_KVP_KEY: &str = "database-panel-workbench-drafts";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SerializedWorkbenchDraft {
+    connection_id: ConnectionId,
+    database: String,
+    text: String,
+}
+
+fn drafts_to_json(
+    drafts: &std::collections::HashMap<SchemaKey, String>,
+) -> serde_json::Result<String> {
+    let entries = drafts
+        .iter()
+        .map(
+            |((connection_id, database), text)| SerializedWorkbenchDraft {
+                connection_id: *connection_id,
+                database: database.clone(),
+                text: text.clone(),
+            },
+        )
+        .collect::<Vec<_>>();
+    serde_json::to_string(&entries)
+}
+
+fn drafts_from_json(json: &str) -> std::collections::HashMap<SchemaKey, String> {
+    serde_json::from_str::<Vec<SerializedWorkbenchDraft>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|draft| ((draft.connection_id, draft.database), draft.text))
+        .collect()
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct SerializedWorkbenchHistoryEntry {
@@ -1383,6 +1467,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn drafts_survive_a_round_trip() {
+        let drafts = std::collections::HashMap::from_iter([(
+            (ConnectionId(3), "bookstore".to_string()),
+            "SELECT *\nFROM sales;".to_string(),
+        )]);
+        let json = drafts_to_json(&drafts).unwrap();
+        assert_eq!(drafts_from_json(&json), drafts);
+        assert!(drafts_from_json("not json").is_empty());
+    }
 
     #[test]
     fn a_selection_runs_instead_of_the_whole_editor() {

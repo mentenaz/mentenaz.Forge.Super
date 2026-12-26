@@ -464,6 +464,8 @@ pub struct DatabasePanel {
     /// ones with no currently-open `WorkbenchState` — seeds a fresh
     /// `WorkbenchState.history` the next time that key's workbench opens.
     workbench_history: HashMap<SchemaKey, Vec<String>>,
+    /// Each workbench's editor text, so it is still there after a restart.
+    workbench_drafts: HashMap<SchemaKey, String>,
     /// Which `(connection, database)` sessions are live. A copy of what the
     /// registry holds, kept here because the registry is moved into the task
     /// for as long as a connect, schema fetch or query is running (see
@@ -489,6 +491,7 @@ pub struct DatabasePanel {
     _persist_task: Task<()>,
     _schema_persist_task: Task<()>,
     _workbench_persist_task: Task<()>,
+    _workbench_drafts_task: Task<()>,
     _live_persist_task: Task<()>,
 }
 
@@ -625,6 +628,7 @@ impl DatabasePanel {
                 workbenches: HashMap::default(),
                 schema_graphs: HashMap::default(),
                 workbench_history: Self::load_persisted_workbench_history(cx),
+                workbench_drafts: Self::load_persisted_workbench_drafts(cx),
                 live_keys: HashSet::default(),
                 parked_databases,
                 pending_dials: HashSet::default(),
@@ -634,6 +638,7 @@ impl DatabasePanel {
                 _persist_task: Task::ready(()),
                 _schema_persist_task: Task::ready(()),
                 _workbench_persist_task: Task::ready(()),
+                _workbench_drafts_task: Task::ready(()),
                 _live_persist_task: Task::ready(()),
             }
         })
@@ -2098,6 +2103,8 @@ impl DatabasePanel {
                 this.schemas.retain(|key, _| key.0 != id);
                 this.tree_states.retain(|key, _| key.0 != id);
                 this.workbench_tree_states.retain(|key, _| key.0 != id);
+                this.workbench_drafts.retain(|key, _| key.0 != id);
+                this.persist_workbench_drafts(cx);
                 if this.active_connection == Some(id) {
                     this.sync_active_connection_for_type();
                 }
