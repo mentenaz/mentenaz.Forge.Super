@@ -132,6 +132,7 @@ enum DbConn {
         client: Arc<AsyncMutex<tokio_postgres::Client>>,
         cancel: tokio_postgres::CancelToken,
         ssl: bool,
+        read_only: bool,
     },
     MySql(mysql_async::Pool),
     /// Keeps what it was opened with: cancelling means opening it again.
@@ -207,6 +208,7 @@ impl ConnectionRegistry {
         self.reject_if_database_already_connected(id, &params.database)?;
         let database = params.database.clone();
         let ssl = params.ssl;
+        let read_only = params.read_only;
         let client = postgres::connect(params).await?;
         self.sessions.insert(
             (id, database.clone()),
@@ -214,6 +216,7 @@ impl ConnectionRegistry {
                 cancel: client.cancel_token(),
                 client: Arc::new(AsyncMutex::new(client)),
                 ssl,
+                read_only,
             },
         );
         self.register_first_database_as_active(id, &database);
@@ -500,14 +503,26 @@ impl Session {
                 client,
                 cancel: token,
                 ssl,
+                read_only,
             } => {
                 let client = client.lock().await;
-                run_cancellable(postgres::execute_query(&client, sql), cancel, || async {
-                    if let Err(error) = postgres::cancel(token.clone(), *ssl).await {
-                        log::warn!("{error}");
-                    }
-                })
-                .await
+                // The session's default can be switched off by the SQL itself. A
+                // transaction of its own cannot, and rolling it back undoes any
+                // setting the SQL changed.
+                if *read_only {
+                    postgres::begin_read_only(&client).await?;
+                }
+                let outcome =
+                    run_cancellable(postgres::execute_query(&client, sql), cancel, || async {
+                        if let Err(error) = postgres::cancel(token.clone(), *ssl).await {
+                            log::warn!("{error}");
+                        }
+                    })
+                    .await;
+                if *read_only {
+                    postgres::roll_back(&client).await?;
+                }
+                outcome
             }
             DbConn::MySql(pool) => {
                 let sql_error = |e: mysql_async::Error| DatabaseError::Query(e.to_string());
@@ -626,6 +641,45 @@ mod cancel_tests {
         registry.make_sqlite_read_only(id).unwrap();
         let conn = registry.sqlite_handle(id).unwrap();
         assert!(sqlite::execute_query(&conn.lock().unwrap(), "CREATE TABLE t (a)").is_err());
+    }
+
+    /// Needs a PostgreSQL server on localhost; set `POSTGRES_TEST_USER`,
+    /// `POSTGRES_TEST_PASSWORD` and `POSTGRES_TEST_DATABASE`.
+    #[test]
+    #[ignore]
+    fn a_read_only_postgres_session_stays_read_only() {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut registry = ConnectionRegistry::new();
+            let id = ConnectionId(1);
+            let params = NetworkConnectParams {
+                host: "localhost".into(),
+                port: 5432,
+                database: var("POSTGRES_TEST_DATABASE"),
+                username: var("POSTGRES_TEST_USER"),
+                password: var("POSTGRES_TEST_PASSWORD"),
+                ssl: false,
+                read_only: true,
+                trust_server_certificate: false,
+            };
+            let database = params.database.clone();
+            registry.connect_postgres(id, params).await.unwrap();
+            let session = registry.session(id, &database).unwrap();
+            let run = async |sql: &str| session.execute(sql, &CancellationToken::new()).await;
+
+            run("SET default_transaction_read_only = off")
+                .await
+                .unwrap();
+            run("CREATE TABLE forge_read_only_probe (a int)")
+                .await
+                .unwrap_err();
+            // The failed statement leaves the session usable.
+            assert_eq!(run("SELECT 1").await.unwrap().rows.len(), 1);
+        });
     }
 
     #[test]

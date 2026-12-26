@@ -127,6 +127,14 @@ fn skip_dollar_quoted(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
     if start >= end || bytes[start] != b'$' {
         return None;
     }
+    // A `$` straight after a name belongs to it (`a$$`), and opens no quote.
+    let in_name = start.checked_sub(1).is_some_and(|before| {
+        let byte = bytes[before];
+        byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || !byte.is_ascii()
+    });
+    if in_name {
+        return None;
+    }
     let mut tag_end = start + 1;
     if tag_end < end && bytes[tag_end] == b'$' {
         // `$$` empty tag.
@@ -404,6 +412,12 @@ mod tests {
     fn semicolons_in_strings_and_comments_do_not_split() {
         let sql = "select 'a;b' -- c;d\n, 2;\nselect 3;";
         assert_eq!(at(sql, "a;").as_deref(), Some("select 'a;b' -- c;d\n, 2"));
+    }
+
+    #[test]
+    fn a_dollar_inside_a_name_does_not_join_statements() {
+        let sql = "select 1 as a$$; delete from t; select 1 as b$$";
+        assert_eq!(script_statements(sql, SqlDialect::Postgres).len(), 3);
     }
 
     #[test]

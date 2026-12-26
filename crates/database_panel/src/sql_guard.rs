@@ -415,7 +415,14 @@ fn strip_literals_and_comments(
 
     while i < chars.len() {
         match chars[i] {
-            '-' if chars.get(i + 1) == Some(&'-') => {
+            // MySQL starts a comment at `--` only before a space or control character:
+            // `1 --1` is arithmetic there.
+            '-' if chars.get(i + 1) == Some(&'-')
+                && (dialect != Dialect::MySql
+                    || chars
+                        .get(i + 2)
+                        .is_none_or(|c| c.is_whitespace() || c.is_control())) =>
+            {
                 i += 2;
                 while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
                     i += 1;
@@ -429,7 +436,11 @@ fn strip_literals_and_comments(
                 i += 2;
                 let mut depth = 1usize;
                 while i < chars.len() && depth > 0 {
-                    if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    // MySQL comments do not nest: the first `*/` ends them.
+                    if dialect != Dialect::MySql
+                        && chars[i] == '/'
+                        && chars.get(i + 1) == Some(&'*')
+                    {
                         depth += 1;
                         i += 2;
                     } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
@@ -467,7 +478,10 @@ fn strip_literals_and_comments(
                 }
                 cleaned.push_str(" __QIDENT__ ");
             }
-            '$' if dialect == Dialect::Postgres => {
+            // A `$` straight after a name belongs to it (`a$$`), and opens no quote.
+            '$' if dialect == Dialect::Postgres
+                && !(i > 0 && is_name_char(chars[i - 1])) =>
+            {
                 if let Some(delimiter_len) = dollar_quote_delimiter_len(&chars[i..]) {
                     let delimiter = &chars[i..i + delimiter_len];
                     i += delimiter_len;
@@ -562,6 +576,11 @@ fn strip_literals_and_comments(
     Ok(cleaned)
 }
 
+/// Whether `c` can be part of an unquoted name.
+fn is_name_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
 /// Returns the length (in `char`s) of a Postgres dollar-quote opening delimiter at the start of
 /// `rest`, if there is one.
 ///
@@ -642,6 +661,34 @@ mod tests {
             ("select 'unterminated", Dialect::Postgres),
         ] {
             assert!(!is_read_only(sql, dialect), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_dollar_inside_a_name_hides_nothing() {
+        let sql = "select 1 as a$$; delete from t; select 1 as b$$";
+        assert!(!is_read_only(sql, Dialect::Postgres));
+        assert!(is_read_only(
+            "select $$delete$$, $tag$drop$tag$",
+            Dialect::Postgres
+        ));
+    }
+
+    #[test]
+    fn mysql_comments_follow_mysql() {
+        for sql in [
+            "select 1 --1; delete from t",
+            "select /* /* */ 1; delete from t; select /* */ 1",
+        ] {
+            assert!(!is_read_only(sql, Dialect::MySql), "{sql}");
+        }
+        for sql in [
+            "select 1 -- delete",
+            "select 1 --\tdelete",
+            "select 1 /* /* */",
+            "select 1 --",
+        ] {
+            assert!(is_read_only(sql, Dialect::MySql), "{sql}");
         }
     }
 }

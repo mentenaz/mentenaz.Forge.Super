@@ -189,6 +189,19 @@ pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, Da
     })
 }
 
+/// Starts a transaction the server refuses writes in.
+pub async fn begin_read_only(client: &Client) -> Result<(), DatabaseError> {
+    client
+        .batch_execute("BEGIN TRANSACTION READ ONLY")
+        .await
+        .map_err(query_error)
+}
+
+/// Ends the transaction of [`begin_read_only`].
+pub async fn roll_back(client: &Client) -> Result<(), DatabaseError> {
+    client.batch_execute("ROLLBACK").await.map_err(query_error)
+}
+
 /// Asks the server to stop whatever `token`'s session is running.
 pub async fn cancel(token: tokio_postgres::CancelToken, ssl: bool) -> Result<(), DatabaseError> {
     let outcome = if ssl {
