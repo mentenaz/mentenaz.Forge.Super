@@ -12,7 +12,9 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 credentials_provider.workspace = true
+futures.workspace = true
 gpui.workspace = true
 log.workspace = true
 mysql_async.workspace = true
@@ -24,7 +26,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tiberius.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "sync"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 tokio-util.workspace = true

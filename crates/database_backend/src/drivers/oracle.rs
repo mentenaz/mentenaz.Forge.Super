@@ -26,7 +26,7 @@ use oracledb::{Connection, Row, ToDbValue};
 use crate::connection::NetworkConnectParams;
 use crate::errors::DatabaseError;
 use crate::metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
-use crate::query::QueryResult;
+use crate::query::{MAX_ROWS, QueryResult};
 
 /// A connected Oracle session. The mutex serialises callers (one Oracle
 /// session runs one statement at a time) and makes the handle cheap to clone
@@ -317,7 +317,7 @@ pub fn execute_query_blocking(conn: &Connection, script: &str) -> Result<QueryRe
     let mut last = QueryResult { rows_affected: Some(0), ..QueryResult::default() };
     for (ix, statement) in statements.iter().enumerate() {
         last = run_statement(conn, statement).map_err(|message| {
-            DatabaseError::Connection(if total == 1 {
+            DatabaseError::Query(if total == 1 {
                 message
             } else {
                 format!("statement {} of {total} failed ({}): {message}", ix + 1, preview(statement))
@@ -347,8 +347,13 @@ fn run_statement(conn: &Connection, sql: &str) -> Result<QueryResult, String> {
         let cursor = conn.query(&sql, &[]).map_err(|e| format!("SQL error: {e}"))?;
         let columns: Vec<String> = cursor.columns().iter().map(|c| c.name().to_string()).collect();
         let mut rows = Vec::new();
+        let mut truncated = false;
         for row in cursor {
             let row = row.map_err(|e| format!("SQL error: {e}"))?;
+            if rows.len() >= MAX_ROWS {
+                truncated = true;
+                break;
+            }
             rows.push((0..columns.len()).map(|i| oracle_cell(&row, i)).collect());
         }
         return Ok(QueryResult {
@@ -356,6 +361,7 @@ fn run_statement(conn: &Connection, sql: &str) -> Result<QueryResult, String> {
             rows,
             rows_affected: None,
             exec_ms: start.elapsed().as_millis() as u64,
+            truncated,
         });
     }
 
@@ -367,6 +373,7 @@ fn run_statement(conn: &Connection, sql: &str) -> Result<QueryResult, String> {
         rows: Vec::new(),
         rows_affected: Some(rows_affected),
         exec_ms: start.elapsed().as_millis() as u64,
+        truncated: false,
     })
 }
 

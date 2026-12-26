@@ -1,14 +1,18 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use mysql_async::prelude::Queryable as _;
 
 use rusqlite::Connection as SqliteConnection;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio_util::sync::CancellationToken;
 
-use crate::drivers::{
-    DbType, mssql, mysql, oracle, postgres, sqlite,
-};
+use crate::drivers::{DbType, mssql, mysql, oracle, postgres, sqlite};
 use crate::errors::DatabaseError;
+use crate::query::QueryResult;
 
 /// Stable identifier for a saved connection, independent of connection order
 /// or display title so saved metadata and keychain entries stay valid across
@@ -61,7 +65,10 @@ pub fn credential_url(db_type: DbType, host: &str, port: u16) -> String {
 /// the connecting user, which almost never exists, so it's defaulted to
 /// `"postgres"` (every install's maintenance DB). MySQL and MSSQL both connect
 /// fine with the field left empty, so they pass through.
-fn normalize_admin_database(db_type: DbType, mut params: NetworkConnectParams) -> NetworkConnectParams {
+fn normalize_admin_database(
+    db_type: DbType,
+    mut params: NetworkConnectParams,
+) -> NetworkConnectParams {
     if db_type == DbType::Postgres && params.database.trim().is_empty() {
         params.database = "postgres".to_string();
     }
@@ -102,7 +109,8 @@ pub async fn create_database(
         DbType::MySql => mysql::create_database(params, name).await,
         DbType::MsSql => mssql::create_database(params, name).await,
         DbType::Oracle => Err(DatabaseError::Unsupported(
-            "Oracle has no server-level database creation; a service is provisioned by a DBA".into(),
+            "Oracle has no server-level database creation; a service is provisioned by a DBA"
+                .into(),
         )),
     }
 }
@@ -113,11 +121,20 @@ pub async fn create_database(
 /// types tolerate concurrent access from multiple callers); `mysql_async`'s
 /// `Pool` is already internally poolable/shareable, so it needs none.
 /// Mirrors Forge's own `DbConn` enum shape.
+#[derive(Clone)]
 enum DbConn {
-    Sqlite(Arc<Mutex<SqliteConnection>>),
-    Postgres(Arc<AsyncMutex<tokio_postgres::Client>>),
+    Sqlite(Arc<Mutex<SqliteConnection>>, Arc<rusqlite::InterruptHandle>),
+    Postgres {
+        client: Arc<AsyncMutex<tokio_postgres::Client>>,
+        cancel: tokio_postgres::CancelToken,
+        ssl: bool,
+    },
     MySql(mysql_async::Pool),
-    MsSql(Arc<AsyncMutex<mssql::MsSqlClient>>),
+    /// Keeps what it was opened with: cancelling means opening it again.
+    MsSql(
+        Arc<AsyncMutex<mssql::MsSqlClient>>,
+        Arc<NetworkConnectParams>,
+    ),
     Oracle(oracle::OracleClient),
 }
 
@@ -156,8 +173,10 @@ impl ConnectionRegistry {
         let database = String::new();
         self.reject_if_database_already_connected(id, &database)?;
         let conn = sqlite::connect(path)?;
-        self.sessions
-            .insert((id, database.clone()), DbConn::Sqlite(Arc::new(Mutex::new(conn))));
+        self.sessions.insert((id, database.clone()), {
+            let interrupt = Arc::new(conn.get_interrupt_handle());
+            DbConn::Sqlite(Arc::new(Mutex::new(conn)), interrupt)
+        });
         self.register_first_database_as_active(id, &database);
         Ok(())
     }
@@ -173,10 +192,15 @@ impl ConnectionRegistry {
     ) -> Result<(), DatabaseError> {
         self.reject_if_database_already_connected(id, &params.database)?;
         let database = params.database.clone();
+        let ssl = params.ssl;
         let client = postgres::connect(params).await?;
         self.sessions.insert(
             (id, database.clone()),
-            DbConn::Postgres(Arc::new(AsyncMutex::new(client))),
+            DbConn::Postgres {
+                cancel: client.cancel_token(),
+                client: Arc::new(AsyncMutex::new(client)),
+                ssl,
+            },
         );
         self.register_first_database_as_active(id, &database);
         Ok(())
@@ -208,10 +232,10 @@ impl ConnectionRegistry {
     ) -> Result<(), DatabaseError> {
         self.reject_if_database_already_connected(id, &params.database)?;
         let database = params.database.clone();
-        let client = mssql::connect(params).await?;
+        let client = mssql::connect(params.clone()).await?;
         self.sessions.insert(
             (id, database.clone()),
-            DbConn::MsSql(Arc::new(AsyncMutex::new(client))),
+            DbConn::MsSql(Arc::new(AsyncMutex::new(client)), Arc::new(params)),
         );
         self.register_first_database_as_active(id, &database);
         Ok(())
@@ -313,7 +337,11 @@ impl ConnectionRegistry {
     /// still-connected databases on the same connection alive. If this was
     /// the connection's active database, another still-connected database
     /// (if any) becomes active.
-    pub fn disconnect_database(&mut self, id: ConnectionId, database: &str) -> Result<(), DatabaseError> {
+    pub fn disconnect_database(
+        &mut self,
+        id: ConnectionId,
+        database: &str,
+    ) -> Result<(), DatabaseError> {
         let key = (id, database.to_string());
         if self.sessions.remove(&key).is_none() {
             return Err(DatabaseError::NotFound(id));
@@ -333,7 +361,7 @@ impl ConnectionRegistry {
     /// the empty database name.
     pub fn sqlite_handle(&self, id: ConnectionId) -> Option<Arc<Mutex<SqliteConnection>>> {
         match self.sessions.get(&(id, String::new())) {
-            Some(DbConn::Sqlite(conn)) => Some(conn.clone()),
+            Some(DbConn::Sqlite(conn, _)) => Some(conn.clone()),
             _ => None,
         }
     }
@@ -359,16 +387,16 @@ impl ConnectionRegistry {
     ) -> Result<crate::metadata::Schema, DatabaseError> {
         match self.sessions.get(&(id, database.to_string())) {
             None => Err(DatabaseError::NotFound(id)),
-            Some(DbConn::Sqlite(conn)) => {
+            Some(DbConn::Sqlite(conn, _)) => {
                 let conn = conn.lock().unwrap();
                 sqlite::fetch_schema(&conn)
             }
-            Some(DbConn::Postgres(client)) => {
+            Some(DbConn::Postgres { client, .. }) => {
                 let client = client.lock().await;
                 postgres::fetch_schema(&client).await
             }
             Some(DbConn::MySql(pool)) => mysql::fetch_schema(pool).await,
-            Some(DbConn::MsSql(client)) => {
+            Some(DbConn::MsSql(client, _)) => {
                 let mut client = client.lock().await;
                 mssql::fetch_schema(&mut client).await
             }
@@ -397,23 +425,199 @@ impl ConnectionRegistry {
         database: &str,
         sql: &str,
     ) -> Result<crate::query::QueryResult, DatabaseError> {
-        match self.sessions.get(&(id, database.to_string())) {
-            None => Err(DatabaseError::NotFound(id)),
-            Some(DbConn::Sqlite(conn)) => {
-                let conn = conn.lock().unwrap();
-                sqlite::execute_query(&conn, sql)
-            }
-            Some(DbConn::Postgres(client)) => {
-                let client = client.lock().await;
-                postgres::execute_query(&client, sql).await
-            }
-            Some(DbConn::MySql(pool)) => mysql::execute_query(pool, sql).await,
-            Some(DbConn::MsSql(client)) => {
-                let mut client = client.lock().await;
-                mssql::execute_query(&mut client, sql).await
-            }
-            Some(DbConn::Oracle(client)) => oracle::execute_query(client, sql).await,
+        self.session(id, database)
+            .ok_or(DatabaseError::NotFound(id))?
+            .execute(sql, &CancellationToken::new())
+            .await
+    }
+
+    /// A handle to one live session. It runs queries without borrowing the
+    /// registry, so a slow one holds up nothing else.
+    pub fn session(&self, id: ConnectionId, database: &str) -> Option<Session> {
+        self.sessions
+            .get(&(id, database.to_string()))
+            .cloned()
+            .map(Session)
+    }
+}
+
+/// How long a cancel request gets before it is sent again. The server ignores
+/// one that arrives before the statement has started.
+const CANCEL_RETRY: Duration = Duration::from_millis(500);
+
+/// See [`ConnectionRegistry::session`].
+#[derive(Clone)]
+pub struct Session(DbConn);
+
+impl Session {
+    /// Whether cancelling stops the query. The Oracle driver cannot.
+    pub fn can_cancel(&self) -> bool {
+        !matches!(self.0, DbConn::Oracle(_))
+    }
+
+    /// Runs `sql`, stopping early with [`DatabaseError::Cancelled`] once
+    /// `cancel` is cancelled. Needs a tokio runtime.
+    pub async fn execute(
+        &self,
+        sql: &str,
+        cancel: &CancellationToken,
+    ) -> Result<QueryResult, DatabaseError> {
+        if cancel.is_cancelled() {
+            return Err(DatabaseError::Cancelled);
         }
+        match &self.0 {
+            DbConn::Sqlite(conn, interrupt) => {
+                let conn = conn.clone();
+                let sql = sql.to_owned();
+                let task = tokio::task::spawn_blocking(move || {
+                    let conn = conn.lock().map_err(|_| {
+                        DatabaseError::Connection("the SQLite connection is unusable".into())
+                    })?;
+                    sqlite::execute_query(&conn, &sql)
+                });
+                let query = async {
+                    task.await.map_err(|e| {
+                        DatabaseError::Connection(format!("SQLite worker failed: {e}"))
+                    })?
+                };
+                run_cancellable(query, cancel, || async { interrupt.interrupt() }).await
+            }
+            DbConn::Postgres {
+                client,
+                cancel: token,
+                ssl,
+            } => {
+                let client = client.lock().await;
+                run_cancellable(postgres::execute_query(&client, sql), cancel, || async {
+                    if let Err(error) = postgres::cancel(token.clone(), *ssl).await {
+                        log::warn!("{error}");
+                    }
+                })
+                .await
+            }
+            DbConn::MySql(pool) => {
+                let sql_error = |e: mysql_async::Error| DatabaseError::Query(e.to_string());
+                let mut conn = pool.get_conn().await.map_err(sql_error)?;
+                let thread = conn.id();
+                run_cancellable(
+                    mysql::execute_query(&mut conn, sql),
+                    cancel,
+                    || async move {
+                        let killed = async {
+                            let mut killer = pool.get_conn().await?;
+                            killer.query_drop(format!("KILL QUERY {thread}")).await
+                        };
+                        if let Err(error) = killed.await {
+                            log::warn!("failed to cancel: {error}");
+                        }
+                    },
+                )
+                .await
+            }
+            DbConn::MsSql(client, params) => {
+                let mut client = client.lock().await;
+                let outcome = tokio::select! {
+                    outcome = mssql::execute_query(&mut client, sql) => Some(outcome),
+                    () = cancel.cancelled() => None,
+                };
+                match outcome {
+                    Some(outcome) => outcome,
+                    None => {
+                        // tiberius cannot cancel. Closing the session makes
+                        // the server abort the statement and roll it back.
+                        *client = mssql::connect(params.as_ref().clone()).await?;
+                        Err(DatabaseError::Cancelled)
+                    }
+                }
+            }
+            DbConn::Oracle(client) => oracle::execute_query(client, sql).await,
+        }
+    }
+}
+
+/// Runs `query`; once `cancel` fires, calls `stop` until the query ends. A
+/// query that finishes anyway keeps its result, so a change that was applied
+/// is never reported as cancelled.
+async fn run_cancellable<Stop, Stopping>(
+    query: impl Future<Output = Result<QueryResult, DatabaseError>>,
+    cancel: &CancellationToken,
+    stop: Stop,
+) -> Result<QueryResult, DatabaseError>
+where
+    Stop: Fn() -> Stopping,
+    Stopping: Future<Output = ()>,
+{
+    let mut query = std::pin::pin!(query);
+    tokio::select! {
+        outcome = &mut query => return outcome,
+        () = cancel.cancelled() => {}
+    }
+    loop {
+        stop().await;
+        if let Ok(outcome) = tokio::time::timeout(CANCEL_RETRY, &mut query).await {
+            return outcome.map_err(|_| DatabaseError::Cancelled);
+        }
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    const ENDLESS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
+                           SELECT count(*) FROM n";
+
+    fn sqlite_session() -> (tempfile::TempPath, Session) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        sqlite::connect(file.path().to_str().unwrap()).unwrap();
+        let path = file.into_temp_path();
+        let mut registry = ConnectionRegistry::new();
+        let id = ConnectionId(1);
+        registry.connect_sqlite(id, path.to_str().unwrap()).unwrap();
+        (path, registry.session(id, "").unwrap())
+    }
+
+    #[test]
+    fn a_running_query_can_be_cancelled_and_the_session_still_works() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (_path, session) = sqlite_session();
+            let cancel = CancellationToken::new();
+            let canceller = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                canceller.cancel();
+            });
+            let outcome = session.execute(ENDLESS, &cancel).await;
+            assert!(
+                matches!(outcome, Err(DatabaseError::Cancelled)),
+                "{outcome:?}"
+            );
+
+            let after = session.execute("SELECT 1", &CancellationToken::new()).await;
+            assert_eq!(after.unwrap().rows.len(), 1);
+        });
+    }
+
+    #[test]
+    fn rows_past_the_limit_are_dropped_and_flagged() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (_path, session) = sqlite_session();
+            let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n \
+                       WHERE i < 10001) SELECT i FROM n";
+            let result = session
+                .execute(sql, &CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(result.rows.len(), crate::query::MAX_ROWS);
+            assert!(result.truncated);
+        });
     }
 }
 

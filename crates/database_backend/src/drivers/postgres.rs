@@ -11,7 +11,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use crate::connection::NetworkConnectParams;
 use crate::errors::DatabaseError;
 use crate::metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
-use crate::query::QueryResult;
+use crate::query::{MAX_ROWS, QueryResult};
 
 /// Opens a PostgreSQL connection and proves it works with a trivial query.
 ///
@@ -127,30 +127,37 @@ fn query_error(error: tokio_postgres::Error) -> DatabaseError {
 }
 
 pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, DatabaseError> {
+    use futures::TryStreamExt as _;
     use tokio_postgres::SimpleQueryMessage;
 
     let start = std::time::Instant::now();
-    let messages = client
-        .simple_query(sql)
-        .await
-        .map_err(query_error)?;
+    let stream = client.simple_query_raw(sql).await.map_err(query_error)?;
+    let mut stream = std::pin::pin!(stream);
 
     let mut columns: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
     let mut command_complete_count: Option<u64> = None;
+    let mut truncated = false;
 
-    for message in messages {
+    while let Some(message) = stream.try_next().await.map_err(query_error)? {
         match message {
             // Sent for every statement that has a result set, so a query that
             // matches nothing still reports its columns.
             SimpleQueryMessage::RowDescription(description) if rows.is_empty() => {
                 columns = description.iter().map(|c| c.name().to_string()).collect();
             }
+            // Keep reading past the limit: a later statement of the same
+            // text can still fail, and that has to be reported.
+            SimpleQueryMessage::Row(_) if rows.len() >= MAX_ROWS => truncated = true,
             SimpleQueryMessage::Row(row) => {
                 if columns.is_empty() {
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
                 }
-                rows.push((0..row.columns().len()).map(|i| row.get(i).map(str::to_string)).collect());
+                rows.push(
+                    (0..row.columns().len())
+                        .map(|i| row.get(i).map(str::to_string))
+                        .collect(),
+                );
             }
             SimpleQueryMessage::CommandComplete(n) => command_complete_count = Some(n),
             _ => {}
@@ -171,7 +178,23 @@ pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, Da
         rows,
         rows_affected,
         exec_ms: start.elapsed().as_millis() as u64,
+        truncated,
     })
+}
+
+/// Asks the server to stop whatever `token`'s session is running.
+pub async fn cancel(token: tokio_postgres::CancelToken, ssl: bool) -> Result<(), DatabaseError> {
+    let outcome = if ssl {
+        let tls_config = rustls::ClientConfig::builder()
+            .with_root_certificates(load_root_certs())
+            .with_no_client_auth();
+        token
+            .cancel_query(MakeRustlsConnect::new(tls_config))
+            .await
+    } else {
+        token.cancel_query(NoTls).await
+    };
+    outcome.map_err(|e| DatabaseError::Connection(format!("failed to cancel: {e}")))
 }
 
 fn load_root_certs() -> rustls::RootCertStore {

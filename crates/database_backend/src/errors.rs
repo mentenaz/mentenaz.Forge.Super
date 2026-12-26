@@ -14,6 +14,9 @@ pub enum DatabaseError {
     #[error("{0}")]
     Query(String),
 
+    #[error("the query was cancelled")]
+    Cancelled,
+
     #[error("connection not found: {0:?}")]
     NotFound(crate::connection::ConnectionId),
 

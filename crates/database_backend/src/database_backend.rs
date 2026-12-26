@@ -18,10 +18,11 @@ pub mod models;
 pub mod query;
 
 pub use connection::{
-    ConnectionId, ConnectionRegistry, ConnectionStatus, DatabaseId, NetworkConnectParams,
+    ConnectionId, ConnectionRegistry, ConnectionStatus, DatabaseId, NetworkConnectParams, Session,
     create_database, credential_url, list_databases,
 };
 pub use drivers::DbType;
+pub use tokio_util::sync::CancellationToken;
 pub use errors::DatabaseError;
 pub use metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
 pub use models::{ConnectionConfig, SavedDatabase};

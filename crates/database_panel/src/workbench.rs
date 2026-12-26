@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use database_backend::{ConnectionId, ConnectionRegistry, QueryResult};
+use database_backend::{ConnectionId, QueryResult};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -53,6 +53,8 @@ use crate::sql_snippets::SqlDialect;
 use crate::sql_statements::{script_statements, statement_at};
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
+use database_backend::CancellationToken;
+
 use crate::{CopyResultRow, DatabasePanel, FormatSql, SchemaKey, SchemaState};
 
 fn sql_string_literal(value: &str) -> String {
@@ -162,6 +164,7 @@ fn outcome_label(index: usize, outcome: &Result<Rc<QueryResult>, String>) -> Str
         Err(_) => "error".to_string(),
         Ok(result) => match result.rows_affected {
             Some(count) => format!("{count} affected"),
+            None if result.truncated => format!("{}+ rows", result.rows.len()),
             None => format!("{} row(s)", result.rows.len()),
         },
     };
@@ -336,6 +339,8 @@ pub(crate) struct WorkbenchState {
     /// editor's text as it changes.
     _editor_subscription: Subscription,
     running: bool,
+    /// Stops the running query; `None` when the driver cannot.
+    cancel: Option<CancellationToken>,
     result: Option<Result<Rc<QueryResult>, String>>,
     /// One outcome per statement of the last run; `result` is the one at
     /// `shown`.
@@ -462,6 +467,7 @@ impl DatabasePanel {
                 _rewind_subscription: rewind_subscription,
                 _editor_subscription: editor_subscription,
                 running: false,
+                cancel: None,
                 result: None,
                 outcomes: Vec::new(),
                 shown: 0,
@@ -684,9 +690,15 @@ impl DatabasePanel {
         if sql.trim().is_empty() {
             return;
         }
+        // A handle of its own: the registry stays free while this runs.
+        let Some(session) = self.registry.session(id, &database) else {
+            return;
+        };
+        let cancel = CancellationToken::new();
 
         if let Some(workbench) = self.workbenches.get_mut(&key) {
             workbench.running = true;
+            workbench.cancel = session.can_cancel().then(|| cancel.clone());
             workbench.result = None;
             workbench.outcomes.clear();
             workbench.history.retain(|entry| entry != &sql);
@@ -702,21 +714,17 @@ impl DatabasePanel {
         );
         self.persist_workbench_history(cx);
 
-        self.registry_busy = true;
         cx.notify();
 
         let refresh_schema = may_change_schema(&sql);
         let statements = script_statements(&sql, self.sql_dialect(id));
-        let registry = std::mem::take(&mut self.registry);
 
         cx.spawn(async move |this, cx| {
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
                 let total = statements.len();
                 let mut outcomes = Vec::with_capacity(total);
                 for (index, statement) in statements.iter().enumerate() {
-                    let outcome = registry
-                        .execute_query_database(id, &database, statement)
-                        .await;
+                    let outcome = session.execute(statement, &cancel).await;
                     let failed = outcome.is_err();
                     outcomes.push(
                         outcome.map_err(|err| statement_error(err.to_string(), index, total)),
@@ -725,49 +733,67 @@ impl DatabasePanel {
                         break;
                     }
                 }
-                anyhow::Ok((registry, outcomes))
+                anyhow::Ok(outcomes)
             })
             .await;
 
             this.update(cx, |this, cx| {
-                this.registry_busy = false;
+                let Some(workbench) = this.workbenches.get_mut(&key) else {
+                    return;
+                };
+                workbench.running = false;
+                workbench.cancel = None;
                 match result {
-                    Ok((registry, outcomes)) => {
-                        this.registry = registry;
-                        if let Some(workbench) = this.workbenches.get_mut(&key) {
-                            workbench.running = false;
-                            workbench.outcomes = outcomes
-                                .into_iter()
-                                .map(|outcome| outcome.map(Rc::new))
-                                .collect();
-                            let shown = first_to_show(&workbench.outcomes);
-                            this.show_outcome(&key, shown, cx);
-                        }
+                    Ok(outcomes) => {
+                        workbench.outcomes = outcomes
+                            .into_iter()
+                            .map(|outcome| outcome.map(Rc::new))
+                            .collect();
+                        let shown = first_to_show(&workbench.outcomes);
+                        this.show_outcome(&key, shown, cx);
                         // Even a failed script may have applied its earlier
                         // statements, so refresh regardless of the outcome.
                         if refresh_schema {
                             this.fetch_schema_for(key.clone(), cx);
                         }
                     }
-                    Err(err) => {
-                        // Same reasoning as `fetch_schema`'s equivalent
-                        // branch: the tokio task itself failed to join, so
-                        // the registry it owned — every connection that was
-                        // live in it — is gone.
-                        this.registry = ConnectionRegistry::new();
-                        this.statuses.clear();
-                        this.refresh_live_keys(cx);
-                        if let Some(workbench) = this.workbenches.get_mut(&key) {
-                            workbench.running = false;
-                            workbench.result = Some(Err(err.to_string()));
-                        }
-                    }
+                    Err(err) => workbench.result = Some(Err(err.to_string())),
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn query_running(&self, key: &SchemaKey) -> bool {
+        self.workbenches
+            .get(key)
+            .is_some_and(|workbench| workbench.running)
+    }
+
+    /// Asks the server to stop `key`'s running query.
+    fn cancel_workbench_query(&self, key: &SchemaKey) {
+        if let Some(cancel) = self
+            .workbenches
+            .get(key)
+            .and_then(|workbench| workbench.cancel.as_ref())
+        {
+            cancel.cancel();
+        }
+    }
+
+    /// Stops what is running on `id`, or on one of its databases, before the
+    /// session is closed.
+    pub(crate) fn cancel_queries(&self, id: ConnectionId, database: Option<&str>) {
+        for ((connection, name), workbench) in &self.workbenches {
+            if *connection == id
+                && database.is_none_or(|database| database == name)
+                && let Some(cancel) = &workbench.cancel
+            {
+                cancel.cancel();
+            }
+        }
     }
 
     /// Puts the outcome of one statement of the last run on screen.
@@ -1039,6 +1065,8 @@ impl DatabasePanel {
         };
         let busy = self.registry_busy;
         let run_key = key.clone();
+        let cancel_key = key.clone();
+        let cancellable = workbench.cancel.is_some();
         // The grid scrolls itself; the messages shown in its place do not.
         let shows_grid = !running
             && matches!(&result, Some(Ok(result))
@@ -1088,7 +1116,15 @@ impl DatabasePanel {
                                         },
                                     )),
                             )
-                            .child(
+                            .child(if cancellable {
+                                Button::new(("cancel-query", id.0))
+                                    .danger()
+                                    .label("Cancel")
+                                    .tooltip("Stop the running query")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                        this.cancel_workbench_query(&cancel_key);
+                                    }))
+                            } else {
                                 Button::new(("run-query", id.0))
                                     .primary()
                                     .disabled(running || busy)
@@ -1101,8 +1137,8 @@ impl DatabasePanel {
                                     })
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.run_workbench_query(run_key.clone(), cx);
-                                    })),
-                            ),
+                                    }))
+                            }),
                     ),
             )
             .child(
@@ -1265,9 +1301,13 @@ impl DatabasePanel {
                     .gap_2()
                     .items_center()
                     .child(
-                        Label::new(format!("{} row(s)", result.rows.len()))
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM),
+                        Label::new(if result.truncated {
+                            format!("first {} rows, limit reached", result.rows.len())
+                        } else {
+                            format!("{} row(s)", result.rows.len())
+                        })
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         Label::new(format!("{} ms", result.exec_ms))
@@ -1766,6 +1806,7 @@ mod tests {
             ],
             rows_affected: None,
             exec_ms: 0,
+            truncated: false,
         }
     }
 

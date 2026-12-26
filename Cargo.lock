@@ -4960,7 +4960,9 @@ name = "database_backend"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "credentials_provider",
+ "futures 0.3.34",
  "gpui",
  "log",
  "mysql_async",

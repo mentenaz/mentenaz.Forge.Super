@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::errors::DatabaseError;
 use crate::metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
-use crate::query::QueryResult;
+use crate::query::{MAX_ROWS, QueryResult};
 
 /// Wraps an identifier for interpolation into a PRAGMA statement.
 ///
@@ -203,6 +203,7 @@ pub fn execute_query(conn: &Connection, sql: &str) -> Result<QueryResult, Databa
         .collect();
 
     let mut rows = Vec::new();
+    let mut truncated = false;
     let mut rows_iter = stmt
         .query([])
         .map_err(|err| DatabaseError::Connection(format!("SQL error: {err}")))?;
@@ -210,6 +211,10 @@ pub fn execute_query(conn: &Connection, sql: &str) -> Result<QueryResult, Databa
         .next()
         .map_err(|err| DatabaseError::Connection(format!("SQL error: {err}")))?
     {
+        if rows.len() >= MAX_ROWS {
+            truncated = true;
+            break;
+        }
         rows.push((0..column_count).map(|i| sqlite_cell(row, i)).collect());
     }
     drop(rows_iter);
@@ -226,6 +231,7 @@ pub fn execute_query(conn: &Connection, sql: &str) -> Result<QueryResult, Databa
         rows,
         rows_affected,
         exec_ms: start.elapsed().as_millis() as u64,
+        truncated,
     })
 }
 

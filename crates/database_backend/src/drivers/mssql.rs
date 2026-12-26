@@ -16,7 +16,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use crate::connection::NetworkConnectParams;
 use crate::errors::DatabaseError;
 use crate::metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
-use crate::query::QueryResult;
+use crate::query::{MAX_ROWS, QueryResult};
 
 /// A connected MSSQL client, over a plain TCP stream wrapped for tiberius's
 /// `AsyncRead + AsyncWrite` expectations.
@@ -90,35 +90,63 @@ pub async fn create_database(params: NetworkConnectParams, name: &str) -> Result
 
 /// Runs one ad-hoc SQL statement — the SQL workbench's entry point.
 ///
-/// A zero-column result (nothing in `into_first_result()`'s rows, so the
-/// column-name loop never ran) means this wasn't a row-returning statement
-/// at all — that's when `rows_affected` is populated, from the row count
-/// tiberius reports for the affected statement.
+/// Columns come from the reply's metadata, so a query that matches nothing
+/// still lists them. A statement with no result set reports the number of
+/// rows it changed, read with `@@ROWCOUNT` in the same batch.
 pub async fn execute_query(client: &mut MsSqlClient, sql: &str) -> Result<QueryResult, DatabaseError> {
-    let start = std::time::Instant::now();
-    let stream = client
-        .query(sql, &[])
-        .await
-        .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
+    use futures::TryStreamExt as _;
+    use tiberius::QueryItem;
 
+    const COUNT_COLUMN: &str = "forge_rows_affected";
+
+    let start = std::time::Instant::now();
+    let sql_error = |e: tiberius::error::Error| DatabaseError::Query(e.to_string());
+    // `CREATE VIEW` and friends must be alone in their batch.
+    let first_word = sql
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let batch = if matches!(first_word.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE") {
+        format!("{sql}\n;SELECT @@ROWCOUNT AS {COUNT_COLUMN}")
+    } else {
+        sql.to_string()
+    };
+
+    let mut stream = client.simple_query(batch).await.map_err(sql_error)?;
     let mut columns: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
     let mut rows_affected = None;
+    let mut truncated = false;
+    let mut counting = false;
 
-    if let Ok(result_rows) = stream.into_first_result().await {
-        for row in &result_rows {
-            if columns.is_empty() {
-                columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+    // Read to the end even past the limit: a later error must be reported.
+    while let Some(item) = stream.try_next().await.map_err(sql_error)? {
+        match item {
+            QueryItem::Metadata(metadata) => {
+                let names: Vec<&str> = metadata.columns().iter().map(|c| c.name()).collect();
+                counting = names == [COUNT_COLUMN];
+                if !counting && metadata.result_index() == 0 {
+                    columns = names.into_iter().map(str::to_string).collect();
+                }
             }
-            rows.push((0..columns.len()).map(|i| mssql_cell(row, i)).collect());
+            QueryItem::Row(row) if counting => {
+                rows_affected = row.try_get::<i32, usize>(0).ok().flatten().map(|n| n as u64);
+            }
+            // Only the first result set is shown.
+            QueryItem::Row(row) if row.result_index() == 0 => {
+                if rows.len() >= MAX_ROWS {
+                    truncated = true;
+                } else {
+                    rows.push((0..columns.len()).map(|i| mssql_cell(&row, i)).collect());
+                }
+            }
+            QueryItem::Row(_) => {}
         }
-        // Only non-row-returning statements (INSERT/UPDATE/DELETE) leave
-        // `columns` empty here — a SELECT that matched nothing still ran the
-        // column-name loop above via at least its header, so this check
-        // only fires for the former.
-        if columns.is_empty() {
-            rows_affected = Some(result_rows.len() as u64);
-        }
+    }
+
+    if columns.is_empty() && rows_affected.is_none() {
+        rows_affected = Some(0);
     }
 
     Ok(QueryResult {
@@ -126,41 +154,50 @@ pub async fn execute_query(client: &mut MsSqlClient, sql: &str) -> Result<QueryR
         rows,
         rows_affected,
         exec_ms: start.elapsed().as_millis() as u64,
+        truncated,
     })
 }
 
-/// Reads column `i` as a string, trying the common wire types in turn (see
-/// `fetch_schema`'s doc comment on `tiberius::Row::get()` panicking on a
-/// type mismatch — `try_get` is required here for the same reason). Dates,
-/// UUIDs, and `DECIMAL`/`NUMERIC` aren't covered yet (no `chrono`/`uuid`/
-/// `tiberius`'s `numeric` feature wired into this crate) — those cells
-/// render as empty for now rather than pulling in new dependencies for the
-/// workbench's first pass.
+/// `value` with its decimal point `scale` digits from the right.
+fn format_decimal(value: i128, scale: usize) -> String {
+    let digits = format!("{:0>width$}", value.unsigned_abs(), width = scale + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - scale);
+    let sign = if value < 0 { "-" } else { "" };
+    if scale == 0 {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    }
+}
+
+/// Reads column `i` as a string, trying the common wire types in turn
+/// (`tiberius::Row::get()` panics on a type mismatch, so `try_get` it is).
 fn mssql_cell(row: &tiberius::Row, i: usize) -> Option<String> {
-    if let Ok(Some(v)) = row.try_get::<&str, usize>(i) {
-        return Some(v.to_owned());
+    macro_rules! read {
+        ($type:ty, $show:expr) => {
+            if let Ok(Some(value)) = row.try_get::<$type, usize>(i) {
+                let show: fn($type) -> String = $show;
+                return Some(show(value));
+            }
+        };
     }
-    if let Ok(Some(v)) = row.try_get::<i64, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<i32, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<i16, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<u8, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<f64, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<f32, usize>(i) {
-        return Some(v.to_string());
-    }
-    if let Ok(Some(v)) = row.try_get::<bool, usize>(i) {
-        return Some(if v { "1" } else { "0" }.to_owned());
-    }
+    read!(&str, |v| v.to_owned());
+    read!(i64, |v| v.to_string());
+    read!(i32, |v| v.to_string());
+    read!(i16, |v| v.to_string());
+    read!(u8, |v| v.to_string());
+    read!(f64, |v| v.to_string());
+    read!(f32, |v| v.to_string());
+    read!(bool, |v| if v { "1" } else { "0" }.to_owned());
+    read!(tiberius::numeric::Numeric, |v| format_decimal(
+        v.value(),
+        usize::from(v.scale())
+    ));
+    read!(chrono::NaiveDateTime, |v| v.to_string());
+    read!(chrono::NaiveDate, |v| v.to_string());
+    read!(chrono::NaiveTime, |v| v.to_string());
+    read!(chrono::DateTime<chrono::FixedOffset>, |v| v.to_string());
+    read!(tiberius::Uuid, |v| v.to_string());
     None
 }
 
@@ -340,4 +377,14 @@ async fn table_indexes(client: &mut MsSqlClient, table: &str) -> Result<Vec<Inde
         }
     }
     Ok(indexes)
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    #[test]
+    fn decimals_keep_their_point_and_sign() {
+        assert_eq!(super::format_decimal(18900, 2), "189.00");
+        assert_eq!(super::format_decimal(-5, 3), "-0.005");
+        assert_eq!(super::format_decimal(42, 0), "42");
+    }
 }

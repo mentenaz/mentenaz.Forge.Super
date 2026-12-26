@@ -1069,6 +1069,10 @@ impl DatabasePanel {
         if self.registry_busy || !self.registry.is_database_connected(id, &key.1) {
             return;
         }
+        // It would wait for the running query, holding the registry meanwhile.
+        if self.query_running(&key) {
+            return;
+        }
         let database = key.1.clone();
 
         self.schemas.insert(key.clone(), SchemaState::Loading);
@@ -2065,6 +2069,7 @@ impl DatabasePanel {
             .map(|(_, database)| database.clone())
             .collect();
         self.parked_databases.entry(id).or_default().extend(open);
+        self.cancel_queries(id, None);
         self.registry.disconnect(id).ok();
         self.statuses.insert(id, ConnectionStatus::Disconnected);
         self.refresh_live_keys(cx);
@@ -2081,6 +2086,7 @@ impl DatabasePanel {
         if self.registry_busy {
             return;
         }
+        self.cancel_queries(id, Some(&database));
         if self.registry.disconnect_database(id, &database).is_err() {
             return;
         }
@@ -2124,6 +2130,7 @@ impl DatabasePanel {
                 return;
             }
             this.update(cx, |this, cx| {
+                this.cancel_queries(id, None);
                 this.registry.disconnect(id).ok();
                 this.statuses.remove(&id);
                 this.connections.retain(|connection| connection.id != id);

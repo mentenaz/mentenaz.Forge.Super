@@ -10,7 +10,7 @@ use mysql_async::{OptsBuilder, Pool, SslOpts, params};
 use crate::connection::NetworkConnectParams;
 use crate::errors::DatabaseError;
 use crate::metadata::{ColumnInfo, ForeignKey, IndexInfo, Schema, TableInfo, ViewInfo};
-use crate::query::QueryResult;
+use crate::query::{MAX_ROWS, QueryResult};
 
 /// Opens a MySQL/MariaDB connection pool and proves it works with a trivial
 /// query — matching every other driver's eager-validation behavior (a
@@ -88,71 +88,47 @@ pub async fn create_database(params: NetworkConnectParams, name: &str) -> Result
 
 /// Runs one ad-hoc SQL statement — the SQL workbench's entry point.
 ///
-/// Unlike Postgres/MSSQL, `mysql_async` has no single call that uniformly
-/// hands back either a result set or an affected-row count — a write
-/// statement run through the row-returning path errors instead of just
-/// returning zero rows. So the statement's leading keyword decides which
-/// path to take, matching Forge's own `db_query` (confirmed via
-/// `src-tauri/src/database.rs`).
-pub async fn execute_query(pool: &Pool, sql: &str) -> Result<QueryResult, DatabaseError> {
+/// Whether it returned a result set is read from the reply, not guessed from
+/// the statement's first word, which a leading comment or `(` would fool.
+pub async fn execute_query(
+    conn: &mut mysql_async::Conn,
+    sql: &str,
+) -> Result<QueryResult, DatabaseError> {
     let start = std::time::Instant::now();
-    let mut conn = pool
-        .get_conn()
-        .await
-        .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
+    let sql_error = |e: mysql_async::Error| DatabaseError::Query(e.to_string());
 
-    let upper = sql.trim_start().to_ascii_uppercase();
-    let is_read = upper.starts_with("SELECT")
-        || upper.starts_with("WITH")
-        || upper.starts_with("EXPLAIN")
-        || upper.starts_with("SHOW")
-        || upper.starts_with("DESCRIBE")
-        || upper.starts_with("DESC ");
+    let mut result = conn.query_iter(sql).await.map_err(sql_error)?;
+    let columns: Vec<String> = result
+        .columns()
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|c| c.name_str().to_string())
+        .collect();
 
-    if is_read {
-        let mut result = conn
-            .query_iter(sql)
-            .await
-            .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
-        let columns: Vec<String> = result
-            .columns()
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|c| c.name_str().to_string())
-            .collect();
-        let raw: Vec<mysql_async::Row> = result
-            .collect()
-            .await
-            .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
-        let rows = raw
-            .into_iter()
-            .map(|mut row| {
-                (0..row.len())
-                    .map(|i| mysql_cell(row.take(i).unwrap_or(mysql_async::Value::NULL)))
-                    .collect()
-            })
-            .collect();
-
-        Ok(QueryResult {
-            columns,
-            rows,
-            rows_affected: None,
-            exec_ms: start.elapsed().as_millis() as u64,
-        })
-    } else {
-        conn.query_drop(sql)
-            .await
-            .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
-        let rows_affected = conn.affected_rows();
-
-        Ok(QueryResult {
-            columns: Vec::new(),
-            rows: Vec::new(),
-            rows_affected: Some(rows_affected),
-            exec_ms: start.elapsed().as_millis() as u64,
-        })
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    while let Some(mut row) = result.next().await.map_err(sql_error)? {
+        if rows.len() >= MAX_ROWS {
+            truncated = true;
+            break;
+        }
+        rows.push(
+            (0..row.len())
+                .map(|i| mysql_cell(row.take(i).unwrap_or(mysql_async::Value::NULL)))
+                .collect(),
+        );
     }
+    let affected = result.affected_rows();
+    result.drop_result().await.map_err(sql_error)?;
+
+    Ok(QueryResult {
+        rows_affected: columns.is_empty().then_some(affected),
+        columns,
+        rows,
+        exec_ms: start.elapsed().as_millis() as u64,
+        truncated,
+    })
 }
 
 fn mysql_cell(value: mysql_async::Value) -> Option<String> {

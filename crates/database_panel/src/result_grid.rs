@@ -229,6 +229,7 @@ mod tests {
             ],
             rows_affected: None,
             exec_ms: 0,
+            truncated: false,
         }
     }
 
