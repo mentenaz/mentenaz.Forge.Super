@@ -325,6 +325,17 @@ actions!(
     ]
 );
 
+/// Ctrl+Space asks the SQL editor for suggestions; `gpui-component` has the
+/// action but no default key for it. Call after every keymap reload, which
+/// clears the bindings.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "ctrl-space",
+        gpui_component::input::ShowCompletions,
+        Some("Input && mode == editor"),
+    )]);
+}
+
 /// Registers the Database panel's actions on every workspace. Call once at
 /// app startup, alongside the other panels' `init` functions.
 pub fn init(cx: &mut App) {

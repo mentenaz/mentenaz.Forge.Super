@@ -2509,6 +2509,7 @@ fn reload_keymaps(cx: &mut App, mut user_key_bindings: Vec<KeyBinding>) {
     // toggle, etc.) — they aren't part of this JSON-driven keymap, so they
     // need re-registering every time this runs, not just once at startup.
     gpui_component::rebind_default_keys(cx);
+    database_panel::bind_keys(cx);
     reload_menus(cx);
     // On Windows, this is set in the `update_jump_list` method of the `HistoryManager`.
     #[cfg(not(target_os = "windows"))]
