@@ -63,6 +63,7 @@ mod persistence;
 mod result_grid;
 mod sql_completion;
 mod sql_format;
+mod sql_guard;
 mod sql_highlight;
 // Ported whole; its Tab-expansion helpers are not wired up yet.
 #[allow(dead_code)]
@@ -381,6 +382,14 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// A per-connection safety switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectionOption {
+    ReadOnly,
+    Production,
+    TrustCertificate,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 struct SerializedDatabasePanel {
     connections: Vec<ConnectionConfig>,
@@ -472,6 +481,9 @@ pub struct DatabasePanel {
     /// connection's `database`.
     new_connection_service: Entity<InputState>,
     new_connection_ssl: bool,
+    new_connection_read_only: bool,
+    new_connection_production: bool,
+    new_connection_trust_certificate: bool,
     new_connection_password: Entity<InputState>,
     /// Set by `add_connection` when it bails out on a missing required
     /// field, cleared on the next submit attempt or when the form reopens.
@@ -650,6 +662,9 @@ impl DatabasePanel {
                 new_connection_username,
                 new_connection_service,
                 new_connection_ssl: false,
+                new_connection_read_only: false,
+                new_connection_production: false,
+                new_connection_trust_certificate: false,
                 new_connection_password,
                 add_connection_error: None,
                 next_connection_id,
@@ -1414,6 +1429,9 @@ impl DatabasePanel {
                     sqlite_path: Some(path),
                     database: None,
                     ssl: false,
+                    read_only: self.new_connection_read_only,
+                    production: self.new_connection_production,
+                    trust_server_certificate: false,
                     databases: Vec::new(),
                 }
             }
@@ -1434,6 +1452,9 @@ impl DatabasePanel {
                     // its service name is the database from the start.
                     database: (db_type == DbType::Oracle).then_some(service),
                     ssl: self.new_connection_ssl,
+                    read_only: self.new_connection_read_only,
+                    production: self.new_connection_production,
+                    trust_server_certificate: self.new_connection_trust_certificate,
                     databases: Vec::new(),
                 }
             }
@@ -1448,6 +1469,9 @@ impl DatabasePanel {
         let password = self.new_connection_password.read(cx).value().to_string();
         self.new_connection_path.clear();
         self.new_connection_ssl = false;
+        self.new_connection_read_only = false;
+        self.new_connection_production = false;
+        self.new_connection_trust_certificate = false;
         for state in [
             &self.new_connection_title,
             &self.new_connection_host,
@@ -1526,7 +1550,16 @@ impl DatabasePanel {
                 let Some(path) = connection.sqlite_path else {
                     return;
                 };
-                match self.registry.connect_sqlite(id, &path) {
+                let outcome = self.registry.connect_sqlite(id, &path).and_then(|()| {
+                    if connection.read_only {
+                        self.registry.make_sqlite_read_only(id).inspect_err(|_| {
+                            self.registry.disconnect(id).ok();
+                        })
+                    } else {
+                        Ok(())
+                    }
+                });
+                match outcome {
                     Ok(()) => {
                         self.statuses.insert(id, ConnectionStatus::Connected);
                         self.refresh_live_keys(cx);
@@ -1621,6 +1654,8 @@ impl DatabasePanel {
                 }
             });
         let ssl = connection.ssl;
+        let read_only = connection.read_only;
+        let trust_server_certificate = connection.trust_server_certificate;
         let key = credential_url(db_type, &host, port);
         // The database being dialled, which its schema is fetched for once it
         // is connected (it is not necessarily the connection's active one).
@@ -1678,6 +1713,8 @@ impl DatabasePanel {
                 username,
                 password,
                 ssl,
+                read_only,
+                trust_server_certificate,
             };
 
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
@@ -1751,6 +1788,7 @@ impl DatabasePanel {
             return;
         };
         let ssl = connection.ssl;
+        let trust_server_certificate = connection.trust_server_certificate;
         let key = credential_url(db_type, &host, port);
 
         log::info!(
@@ -1813,6 +1851,8 @@ impl DatabasePanel {
                 username,
                 password,
                 ssl,
+                read_only: false,
+                trust_server_certificate,
             };
 
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
@@ -1968,12 +2008,22 @@ impl DatabasePanel {
             return;
         };
         let db_type = connection.db_type;
+        if connection.read_only {
+            self.statuses.insert(
+                id,
+                ConnectionStatus::Error("This connection is read-only.".into()),
+            );
+            self.creating_database_for = None;
+            cx.notify();
+            return;
+        }
         let (Some(host), Some(port), Some(username)) =
             (connection.host, connection.port, connection.username)
         else {
             return;
         };
         let ssl = connection.ssl;
+        let trust_server_certificate = connection.trust_server_certificate;
         let key = credential_url(db_type, &host, port);
 
         self.creating_database_for = None;
@@ -2010,6 +2060,8 @@ impl DatabasePanel {
                 username,
                 password,
                 ssl,
+                read_only: false,
+                trust_server_certificate,
             };
 
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
@@ -2054,6 +2106,33 @@ impl DatabasePanel {
             state.set_value("", window, cx);
         });
         self.select_database(id, name, cx);
+    }
+
+    /// Changes a saved connection's safety options. Read-only and certificate
+    /// trust take effect on a new session, so they close the open ones.
+    fn set_connection_option(
+        &mut self,
+        id: ConnectionId,
+        option: ConnectionOption,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.registry_busy {
+            return;
+        }
+        let Some(connection) = self.connections.iter_mut().find(|c| c.id == id) else {
+            return;
+        };
+        match option {
+            ConnectionOption::ReadOnly => connection.read_only = on,
+            ConnectionOption::Production => connection.production = on,
+            ConnectionOption::TrustCertificate => connection.trust_server_certificate = on,
+        }
+        self.persist_connections(cx);
+        if option != ConnectionOption::Production && self.registry.is_connected(id) {
+            self.disconnect(id, cx);
+        }
+        cx.notify();
     }
 
     fn disconnect(&mut self, id: ConnectionId, cx: &mut Context<Self>) {
@@ -2267,8 +2346,12 @@ impl DatabasePanel {
         let service = self.new_connection_service.clone();
         let password = self.new_connection_password.clone();
         let ssl = self.new_connection_ssl;
+        let read_only = self.new_connection_read_only;
+        let production = self.new_connection_production;
+        let trust_certificate = self.new_connection_trust_certificate;
 
         let ssl_entity = entity.clone();
+        let safety_entity = entity.clone();
         let browse_entity = entity.clone();
         let connect_entity = entity.clone();
 
@@ -2312,6 +2395,50 @@ impl DatabasePanel {
                             ),
                         ))
                 }
+            };
+            let switch = |id: &'static str, label: &'static str, checked: bool, option| {
+                let entity = safety_entity.clone();
+                field()
+                    .label(label)
+                    .child(Switch::new(id).checked(checked).on_click(move |checked, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            match option {
+                                ConnectionOption::ReadOnly => {
+                                    this.new_connection_read_only = *checked
+                                }
+                                ConnectionOption::Production => {
+                                    this.new_connection_production = *checked
+                                }
+                                ConnectionOption::TrustCertificate => {
+                                    this.new_connection_trust_certificate = *checked
+                                }
+                            }
+                            cx.notify();
+                        });
+                    }))
+            };
+            let form = form
+                .child(switch(
+                    "add-connection-read-only",
+                    "Read-only",
+                    read_only,
+                    ConnectionOption::ReadOnly,
+                ))
+                .child(switch(
+                    "add-connection-production",
+                    "Production (confirm writes)",
+                    production,
+                    ConnectionOption::Production,
+                ));
+            let form = if db_type == DbType::MsSql {
+                form.child(switch(
+                    "add-connection-trust",
+                    "Trust server certificate",
+                    trust_certificate,
+                    ConnectionOption::TrustCertificate,
+                ))
+            } else {
+                form
             };
             div()
                 .w_full()

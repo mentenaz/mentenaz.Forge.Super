@@ -36,7 +36,9 @@ pub async fn connect(params: NetworkConnectParams) -> Result<MsSqlClient, Databa
     } else {
         EncryptionLevel::NotSupported
     });
-    config.trust_cert();
+    if params.trust_server_certificate {
+        config.trust_cert();
+    }
 
     let tcp_stream = TcpStream::connect(config.get_addr())
         .await
@@ -47,7 +49,15 @@ pub async fn connect(params: NetworkConnectParams) -> Result<MsSqlClient, Databa
 
     let mut client = Client::connect(config, tcp_stream.compat_write())
         .await
-        .map_err(|e| DatabaseError::Connection(format!("failed to connect: {e}")))?;
+        .map_err(|e| {
+            let mut message = format!("failed to connect: {e}");
+            if message.to_ascii_lowercase().contains("cert") {
+                message.push_str(
+                    ". If you trust this server, turn on \"Trust certificate\" for the connection",
+                );
+            }
+            DatabaseError::Connection(message)
+        })?;
 
     client
         .simple_query("SELECT 1")

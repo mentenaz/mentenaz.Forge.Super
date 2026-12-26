@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use database_backend::{ConnectionId, QueryResult};
+use database_backend::{ConnectionId, DbType, QueryResult};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -48,6 +48,7 @@ use workspace::{Item, Workspace};
 use crate::result_grid::ResultGrid;
 use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
 use crate::sql_format::format_sql;
+use crate::sql_guard::{self, Dialect};
 use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::{SqlDialect, quote_qualified_identifier};
 use crate::sql_statements::{script_statements, statement_at};
@@ -339,6 +340,8 @@ pub(crate) struct WorkbenchState {
     /// editor's text as it changes.
     _editor_subscription: Subscription,
     running: bool,
+    /// SQL that writes to a production connection, waiting for a yes.
+    pending_write: Option<String>,
     /// Stops the running query; `None` when the driver cannot.
     cancel: Option<CancellationToken>,
     result: Option<Result<Rc<QueryResult>, String>>,
@@ -467,6 +470,7 @@ impl DatabasePanel {
                 _rewind_subscription: rewind_subscription,
                 _editor_subscription: editor_subscription,
                 running: false,
+                pending_write: None,
                 cancel: None,
                 result: None,
                 outcomes: Vec::new(),
@@ -681,7 +685,124 @@ impl DatabasePanel {
         }
     }
 
+    /// Whether `sql` only reads, by the rules of `id`'s database.
+    fn only_reads(&self, id: ConnectionId, sql: &str) -> bool {
+        let db_type = self
+            .connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map(|connection| connection.db_type);
+        let dialect = match db_type {
+            Some(DbType::MsSql) => Dialect::TSql,
+            Some(DbType::MySql) => Dialect::MySql,
+            _ => Dialect::Postgres,
+        };
+        sql_guard::is_read_only(sql, dialect)
+    }
+
+    /// Runs `sql` unless the connection is read-only and it may write; on a
+    /// production connection a write waits for a confirmation.
     fn run_workbench_sql(&mut self, key: SchemaKey, sql: String, cx: &mut Context<Self>) {
+        let writes = !self.only_reads(key.0, &sql);
+        let (read_only, production) = self
+            .connections
+            .iter()
+            .find(|connection| connection.id == key.0)
+            .map(|connection| (connection.read_only, connection.production))
+            .unwrap_or_default();
+        let Some(workbench) = self.workbenches.get_mut(&key) else {
+            return;
+        };
+        if workbench.running {
+            return;
+        }
+        workbench.pending_write = None;
+        if writes && read_only {
+            workbench.outcomes.clear();
+            workbench.result = Some(Err(
+                "This connection is read-only, and this may change data. Nothing was run.".into(),
+            ));
+            cx.notify();
+            return;
+        }
+        if writes && production {
+            workbench.pending_write = Some(sql);
+            cx.notify();
+            return;
+        }
+        self.execute_workbench_sql(key, sql, cx);
+    }
+
+    /// Answers the production confirmation.
+    fn confirm_write(&mut self, key: SchemaKey, run: bool, cx: &mut Context<Self>) {
+        let pending = self
+            .workbenches
+            .get_mut(&key)
+            .and_then(|workbench| workbench.pending_write.take());
+        match pending {
+            Some(sql) if run => self.execute_workbench_sql(key, sql, cx),
+            _ => cx.notify(),
+        }
+    }
+
+    /// The yes-or-no bar for a write on a production connection.
+    fn render_write_confirmation(
+        &self,
+        key: &SchemaKey,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let sql = self.workbenches.get(key)?.pending_write.as_ref()?;
+        let (run_key, stop_key) = (key.clone(), key.clone());
+        Some(
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().danger)
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(
+                            Label::new("This may change data on a production connection.")
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD),
+                        )
+                        .child(
+                            Label::new(one_line_preview(sql))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("confirm-write-cancel")
+                                .ghost()
+                                .label("Don't run")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.confirm_write(stop_key.clone(), false, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("confirm-write-run")
+                                .danger()
+                                .label("Run it")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.confirm_write(run_key.clone(), true, cx);
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn execute_workbench_sql(&mut self, key: SchemaKey, sql: String, cx: &mut Context<Self>) {
         if self.registry_busy || !self.live_keys.contains(&key) {
             return;
         }
@@ -1100,9 +1221,33 @@ impl DatabasePanel {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        Label::new("SQL Workbench")
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD),
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Label::new("SQL Workbench")
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD),
+                            )
+                            .children(
+                                self.connections
+                                    .iter()
+                                    .find(|connection| connection.id == id)
+                                    .into_iter()
+                                    .flat_map(|connection| {
+                                        [
+                                            connection.production.then_some("PRODUCTION"),
+                                            connection.read_only.then_some("READ-ONLY"),
+                                        ]
+                                    })
+                                    .flatten()
+                                    .map(|label| {
+                                        Label::new(label)
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().danger)
+                                    }),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -1148,6 +1293,7 @@ impl DatabasePanel {
                             }),
                     ),
             )
+            .children(self.render_write_confirmation(key, cx))
             .child(
                 div().w_full().flex_1().min_h_0().child(
                     v_resizable(SharedString::from(format!(

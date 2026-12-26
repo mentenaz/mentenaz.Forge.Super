@@ -35,6 +35,11 @@ pub async fn connect(params: NetworkConnectParams) -> Result<Pool, DatabaseError
         opts = opts.ssl_opts(Some(SslOpts::default()));
     }
 
+    // `setup` runs again whenever a pooled connection is reset.
+    if params.read_only {
+        opts = opts.setup(vec!["SET SESSION TRANSACTION READ ONLY"]);
+    }
+
     let pool = Pool::new(opts);
 
     let mut conn = pool

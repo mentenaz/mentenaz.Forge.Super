@@ -600,6 +600,8 @@ mod tests {
             username: "dev_user".into(),
             password: "devpass123".into(),
             ssl,
+            read_only: false,
+            trust_server_certificate: false,
         }
     }
 
@@ -749,6 +751,8 @@ mod tests {
             username: env_or("ORACLE_TEST_USER", "dev_user"),
             password: env_or("ORACLE_TEST_PASSWORD", "devpass123"),
             ssl: false,
+            read_only: false,
+            trust_server_certificate: false,
         }
     }
 

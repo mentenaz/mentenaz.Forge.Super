@@ -29,6 +29,15 @@ pub struct ConnectionConfig {
     /// network connection whose server-level default database is fine.
     pub database: Option<String>,
     pub ssl: bool,
+    /// Statements that write are refused.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Statements that write are confirmed first.
+    #[serde(default)]
+    pub production: bool,
+    /// SQL Server only: accept the server's certificate without checking it.
+    #[serde(default)]
+    pub trust_server_certificate: bool,
     pub databases: Vec<SavedDatabase>,
 }
 

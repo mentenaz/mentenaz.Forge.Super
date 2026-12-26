@@ -47,6 +47,10 @@ pub struct NetworkConnectParams {
     pub username: String,
     pub password: String,
     pub ssl: bool,
+    /// Also ask the server to refuse writes, where it can.
+    pub read_only: bool,
+    /// SQL Server only: skip the certificate check.
+    pub trust_server_certificate: bool,
 }
 
 /// Builds the credential-store lookup key for a network connection. The key
@@ -179,6 +183,16 @@ impl ConnectionRegistry {
         });
         self.register_first_database_as_active(id, &database);
         Ok(())
+    }
+
+    /// Makes an open SQLite session refuse writes.
+    pub fn make_sqlite_read_only(&self, id: ConnectionId) -> Result<(), DatabaseError> {
+        let conn = self.sqlite_handle(id).ok_or(DatabaseError::NotFound(id))?;
+        let conn = conn
+            .lock()
+            .map_err(|_| DatabaseError::Connection("the SQLite connection is unusable".into()))?;
+        conn.execute_batch("PRAGMA query_only = ON")
+            .map_err(|e| DatabaseError::Connection(format!("failed to make read-only: {e}")))
     }
 
     /// Opens a PostgreSQL connection to `params.database` and registers it
@@ -600,6 +614,18 @@ mod cancel_tests {
             let after = session.execute("SELECT 1", &CancellationToken::new()).await;
             assert_eq!(after.unwrap().rows.len(), 1);
         });
+    }
+
+    #[test]
+    fn a_read_only_sqlite_session_refuses_writes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        sqlite::connect(file.path().to_str().unwrap()).unwrap();
+        let mut registry = ConnectionRegistry::new();
+        let id = ConnectionId(1);
+        registry.connect_sqlite(id, file.path().to_str().unwrap()).unwrap();
+        registry.make_sqlite_read_only(id).unwrap();
+        let conn = registry.sqlite_handle(id).unwrap();
+        assert!(sqlite::execute_query(&conn.lock().unwrap(), "CREATE TABLE t (a)").is_err());
     }
 
     #[test]

@@ -15,13 +15,14 @@ use gpui_component::{
     h_flex,
     input::Input,
     popover::Popover,
+    switch::Switch,
     tab::{Tab, TabBar, TabVariant},
     tag::Tag,
     v_flex,
 };
 use ui::{Color, Label, LabelCommon as _, LabelSize};
 
-use crate::DatabasePanel;
+use crate::{ConnectionOption, DatabasePanel};
 
 pub(crate) fn db_type_label(db_type: DbType) -> &'static str {
     match db_type {
@@ -215,6 +216,45 @@ impl DatabasePanel {
                                 .color(Color::Error),
                         ),
                 )
+            })
+            .child({
+                let switch = |name: &'static str, label: &'static str, checked: bool, option| {
+                    Switch::new((name, id.0))
+                        .label(label)
+                        .checked(checked)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            this.set_connection_option(id, option, *checked, cx);
+                        }))
+                };
+                let read_only = switch(
+                    "read-only",
+                    "Read-only",
+                    connection.read_only,
+                    ConnectionOption::ReadOnly,
+                );
+                let production = switch(
+                    "production",
+                    "Production (confirm writes)",
+                    connection.production,
+                    ConnectionOption::Production,
+                );
+                let trust = (connection.db_type == DbType::MsSql).then(|| {
+                    switch(
+                        "trust-certificate",
+                        "Trust server certificate",
+                        connection.trust_server_certificate,
+                        ConnectionOption::TrustCertificate,
+                    )
+                });
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .px_3()
+                    .py_1()
+                    .child(read_only)
+                    .child(production)
+                    .children(trust)
             })
             .when(connection.db_type != DbType::Sqlite, |this| {
                 this.child(self.render_database_tabs(connection, cx))

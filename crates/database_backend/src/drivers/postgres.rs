@@ -63,6 +63,13 @@ pub async fn connect(params: NetworkConnectParams) -> Result<Client, DatabaseErr
         .await
         .map_err(|e| DatabaseError::Connection(format!("connection check failed: {e}")))?;
 
+    if params.read_only {
+        client
+            .simple_query("SET default_transaction_read_only = on")
+            .await
+            .map_err(|e| DatabaseError::Connection(format!("failed to make read-only: {e}")))?;
+    }
+
     Ok(client)
 }
 
