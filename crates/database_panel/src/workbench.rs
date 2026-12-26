@@ -1,6 +1,7 @@
 //! The SQL workbench: a schema tree (left, the same tree the explorer uses,
 //! plus a right-click context menu that inserts ready-made statements) and
-//! an `Editor` + Run button + results table (right).
+//! an `Editor` + Run button above a results grid (right), with a draggable
+//! splitter between the two.
 //!
 //! `WorkbenchTab` is a real **workspace `Item`**, opened via
 //! `workbench::open` into the active pane — a genuine tab in the main editor
@@ -24,9 +25,9 @@ use std::rc::Rc;
 use database_backend::{ConnectionId, ConnectionRegistry, QueryResult};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px, relative,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName as GIconName, Sizable as _, Size,
@@ -35,59 +36,20 @@ use gpui_component::{
     input::{Editor, EditorState, InputEditsEvent},
     label::Label,
     menu::PopupMenuItem,
-    resizable::{h_resizable, resizable_panel},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     spinner::Spinner,
-    table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow},
+    table::{DataTable, TableState},
     tree::{TreeEntry, TreeState, tree},
     v_flex,
 };
 use workspace::{Item, Workspace};
 
+use crate::result_grid::ResultGrid;
 use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
 use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::SqlDialect;
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::{DatabasePanel, SchemaKey, SchemaState};
-
-/// A row/statement cap on the results table — this crate doesn't virtualize
-/// the results grid (see `render_results_table`'s doc comment), so an
-/// unbounded result set would mean rendering every row's cells up front.
-const MAX_DISPLAYED_ROWS: usize = 500;
-
-fn measure_workbench_text_width(text: &str, window: &mut Window) -> Pixels {
-    let text = SharedString::from(text.to_owned());
-    let font_size = gpui::rems(0.875).to_pixels(window.rem_size());
-    let run = window.text_style().to_run(text.len());
-    window
-        .text_system()
-        .shape_line(text, font_size, &[run], None)
-        .width()
-}
-
-fn workbench_column_widths(result: &QueryResult, window: &mut Window) -> Vec<Pixels> {
-    let mut widths = result
-        .columns
-        .iter()
-        .map(|name| measure_workbench_text_width(name, window))
-        .collect::<Vec<_>>();
-
-    for row in result.rows.iter().take(MAX_DISPLAYED_ROWS) {
-        for (index, cell) in row.iter().enumerate() {
-            if let Some(width) = widths.get_mut(index) {
-                let value = cell.as_deref().unwrap_or("NULL");
-                let measured = measure_workbench_text_width(value, window);
-                if measured > *width {
-                    *width = measured;
-                }
-            }
-        }
-    }
-
-    widths
-        .into_iter()
-        .map(|width| width + gpui::px(16.))
-        .collect()
-}
 
 fn sql_string_literal(value: &str) -> String {
     let mut literal = String::with_capacity(value.len() + 2);
@@ -271,7 +233,9 @@ pub(crate) struct WorkbenchState {
     /// Moves the caret to a snippet's marker after it is inserted.
     _rewind_subscription: Subscription,
     running: bool,
-    result: Option<Result<QueryResult, String>>,
+    result: Option<Result<Rc<QueryResult>, String>>,
+    /// Kept across runs; it is handed each new result.
+    grid: Entity<TableState<ResultGrid>>,
     history: Vec<String>,
 }
 
@@ -363,6 +327,7 @@ impl DatabasePanel {
                     });
                 });
             });
+        let grid = cx.new(|cx| TableState::new(ResultGrid::default(), window, cx));
         let history = self.workbench_history.get(key).cloned().unwrap_or_default();
         self.workbenches.insert(
             key.clone(),
@@ -372,6 +337,7 @@ impl DatabasePanel {
                 _rewind_subscription: rewind_subscription,
                 running: false,
                 result: None,
+                grid,
                 history,
             },
         );
@@ -567,7 +533,18 @@ impl DatabasePanel {
                         this.registry = registry;
                         if let Some(workbench) = this.workbenches.get_mut(&key) {
                             workbench.running = false;
-                            workbench.result = Some(outcome.map_err(|err| err.to_string()));
+                            let outcome = outcome.map(Rc::new).map_err(|err| err.to_string());
+                            if let Ok(result) = &outcome {
+                                let result = result.clone();
+                                workbench.grid.update(cx, |grid, cx| {
+                                    grid.delegate_mut().set_result(result);
+                                    grid.clear_selection(cx);
+                                    grid.refresh(cx);
+                                    grid.scroll_to_row(0, cx);
+                                    grid.scroll_to_col(0, cx);
+                                });
+                            }
+                            workbench.result = Some(outcome);
                         }
                         // Even a failed script may have applied its earlier
                         // statements, so refresh regardless of the outcome.
@@ -602,7 +579,6 @@ impl DatabasePanel {
     pub(crate) fn render_workbench_body(
         &self,
         key: &SchemaKey,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = key.0;
@@ -640,9 +616,10 @@ impl DatabasePanel {
                     .flex_none()
                     .child(self.render_workbench_sidebar(id, key, tree_state, &history, cx)),
             )
-            .child(resizable_panel().child(
-                self.render_workbench_editor_and_results(id, key, running, result, window, cx),
-            ))
+            .child(
+                resizable_panel()
+                    .child(self.render_workbench_editor_and_results(id, key, running, result, cx)),
+            )
             .into_any_element()
     }
 
@@ -803,15 +780,14 @@ impl DatabasePanel {
             })
     }
 
-    /// Right pane: the editor on top (with its Run toolbar), the results
-    /// table underneath.
+    /// Right pane: the Run toolbar, then the editor over the results with a
+    /// draggable splitter between them.
     fn render_workbench_editor_and_results(
         &self,
         id: ConnectionId,
         key: &SchemaKey,
         running: bool,
-        result: Option<Result<QueryResult, String>>,
-        window: &mut Window,
+        result: Option<Result<Rc<QueryResult>, String>>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(workbench) = self.workbenches.get(key) else {
@@ -819,6 +795,10 @@ impl DatabasePanel {
         };
         let busy = self.registry_busy;
         let run_key = key.clone();
+        // The grid scrolls itself; the messages shown in its place do not.
+        let shows_grid = !running
+            && matches!(&result, Some(Ok(result))
+                if result.rows_affected.is_none() && !result.columns.is_empty());
 
         v_flex()
             .id(("workbench-editor", id.0))
@@ -854,48 +834,50 @@ impl DatabasePanel {
                     ),
             )
             .child(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .h(gpui::px(220.))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
+                div().w_full().flex_1().min_h_0().child(
+                    v_resizable(SharedString::from(format!(
+                        "workbench-split-{}-{}",
+                        key.0.0, key.1
+                    )))
                     .child(
-                        Editor::new(&workbench.editor)
-                            .bordered(false)
-                            .h(relative(1.)),
+                        resizable_panel()
+                            .size(gpui::px(220.))
+                            .size_range(gpui::px(80.)..gpui::px(900.))
+                            .flex_none()
+                            .child(
+                                div().size_full().child(
+                                    Editor::new(&workbench.editor)
+                                        .bordered(false)
+                                        .h(relative(1.)),
+                                ),
+                            ),
+                    )
+                    .child(
+                        resizable_panel().child(
+                            div()
+                                .id(("workbench-results", id.0))
+                                .size_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .p_3()
+                                .when(!shows_grid, |this| this.overflow_scroll())
+                                .child(self.render_workbench_results(key, running, result, cx)),
+                        ),
                     ),
-            )
-            .child(
-                div()
-                    .id(("workbench-results-scroll", id.0))
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .overflow_scroll()
-                    .restrict_scroll_to_axis()
-                    .p_3()
-                    .child(self.render_workbench_results(key, running, result, window, cx)),
+                ),
             )
             .into_any_element()
     }
 
     /// The results area: a spinner while running, the error banner, the
-    /// affected-row message, or the results table — whichever `result`
-    /// (or `running`) says applies. Not virtualized (see `MAX_DISPLAYED_ROWS`'s
-    /// doc comment) — a simple `gpui_component::table::Table`, same as every
-    /// other tabular view in this panel (Foreign Keys, Indexes, ...), capped
-    /// defensively rather than rendering an arbitrarily large result set.
+    /// affected-row message, or the results grid — whichever `result`
+    /// (or `running`) says applies.
     fn render_workbench_results(
         &self,
         key: &SchemaKey,
         running: bool,
-        result: Option<Result<QueryResult, String>>,
-        window: &mut Window,
+        result: Option<Result<Rc<QueryResult>, String>>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if running {
@@ -951,7 +933,7 @@ impl DatabasePanel {
                 .child(Label::new(message).text_sm().text_color(cx.theme().danger))
                 .into_any_element(),
             Some(Ok(result)) => self
-                .render_query_result_table(key, &result, window, cx)
+                .render_query_result_table(key, &result, cx)
                 .into_any_element(),
         }
     }
@@ -960,7 +942,6 @@ impl DatabasePanel {
         &self,
         key: &SchemaKey,
         result: &QueryResult,
-        window: &mut Window,
         cx: &App,
     ) -> impl IntoElement {
         if let Some(rows_affected) = result.rows_affected {
@@ -992,20 +973,26 @@ impl DatabasePanel {
                 .into_any_element();
         }
 
-        let total_rows = result.rows.len();
-        let shown = &result.rows[..total_rows.min(MAX_DISPLAYED_ROWS)];
-        let column_widths = workbench_column_widths(result, window);
+        let Some(grid) = self
+            .workbenches
+            .get(key)
+            .map(|workbench| workbench.grid.clone())
+        else {
+            return div().into_any_element();
+        };
 
         v_flex()
-            .w_auto()
-            .items_start()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
             .gap_2()
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_2()
                     .items_center()
                     .child(
-                        Label::new(format!("{total_rows} row(s)"))
+                        Label::new(format!("{} row(s)", result.rows.len()))
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM),
                     )
@@ -1014,56 +1001,14 @@ impl DatabasePanel {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .when(total_rows > MAX_DISPLAYED_ROWS, |this| {
-                        this.child(
-                            Label::new(format!("showing first {MAX_DISPLAYED_ROWS}"))
-                                .text_xs()
-                                .text_color(cx.theme().warning),
-                        )
-                    })
                     .child(render_query_result_actions(key, result)),
             )
             .child(
-                Table::new()
-                    .w_auto()
-                    .child(
-                        TableHeader::new()
-                            .w_auto()
-                            .child(TableRow::new().w_auto().children(
-                                result.columns.iter().enumerate().map(|(index, name)| {
-                                    let width =
-                                        column_widths.get(index).copied().unwrap_or(gpui::px(16.));
-                                    TableHead::new()
-                                        .w(width)
-                                        .min_w(width)
-                                        .flex_none()
-                                        .whitespace_nowrap()
-                                        .child(Label::new(name.clone()))
-                                }),
-                            )),
-                    )
-                    .child(TableBody::new().w_auto().children(shown.iter().map(|row| {
-                        TableRow::new()
-                            .w_auto()
-                            .children(row.iter().enumerate().map(|(index, cell)| {
-                                let width =
-                                    column_widths.get(index).copied().unwrap_or(gpui::px(16.));
-                                TableCell::new()
-                                    .w(width)
-                                    .min_w(width)
-                                    .flex_none()
-                                    .whitespace_nowrap()
-                                    .child(match cell {
-                                        Some(value) => {
-                                            Label::new(value.clone()).text_sm().into_any_element()
-                                        }
-                                        None => Label::new("NULL")
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .into_any_element(),
-                                    })
-                            }))
-                    }))),
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(DataTable::new(&grid).stripe(true).with_size(Size::Small)),
             )
             .into_any_element()
     }
@@ -1231,9 +1176,7 @@ impl Render for WorkbenchTab {
             if panel.database_unavailable(&key) {
                 panel.render_database_placeholder(&key, cx)
             } else {
-                panel
-                    .render_workbench_body(&key, window, cx)
-                    .into_any_element()
+                panel.render_workbench_body(&key, cx).into_any_element()
             }
         })
     }

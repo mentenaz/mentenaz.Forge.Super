@@ -60,6 +60,7 @@ mod inspector;
 mod ir;
 mod layout;
 mod persistence;
+mod result_grid;
 mod sql_completion;
 mod sql_highlight;
 // Ported whole; its Tab-expansion helpers are not wired up yet.
