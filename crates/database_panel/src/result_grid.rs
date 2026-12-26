@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use database_backend::QueryResult;
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, px,
+    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -98,6 +98,21 @@ impl TableDelegate for ResultGrid {
 
     fn column(&self, col_ix: usize, _cx: &App) -> Column {
         self.columns.get(col_ix).cloned().unwrap_or_default()
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        // The theme's heading colour is too faint to read on this background.
+        div()
+            .w_full()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().foreground)
+            .child(self.column(col_ix, cx).name)
     }
 
     fn render_td(
