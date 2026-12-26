@@ -33,7 +33,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName as GIconName, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Editor, EditorState, InputEditsEvent},
+    input::{Editor, EditorState, InputEditsEvent, InputEvent},
     label::Label,
     menu::PopupMenuItem,
     resizable::{h_resizable, resizable_panel, v_resizable},
@@ -233,6 +233,8 @@ pub(crate) struct WorkbenchState {
     catalog: Catalog,
     /// Moves the caret to a snippet's marker after it is inserted.
     _rewind_subscription: Subscription,
+    /// Runs the query on Ctrl+Enter (Cmd+Enter on macOS).
+    _run_subscription: Subscription,
     running: bool,
     result: Option<Result<Rc<QueryResult>, String>>,
     /// Kept across runs; it is handed each new result.
@@ -328,6 +330,15 @@ impl DatabasePanel {
                     });
                 });
             });
+        let run_key = key.clone();
+        let run_subscription = cx.subscribe(&editor, move |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter {
+                secondary: true, ..
+            } = event
+            {
+                this.run_workbench_query(run_key.clone(), cx);
+            }
+        });
         let grid = cx.new(|cx| TableState::new(ResultGrid::default(), window, cx));
         let history = self.workbench_history.get(key).cloned().unwrap_or_default();
         self.workbenches.insert(
@@ -336,6 +347,7 @@ impl DatabasePanel {
                 editor,
                 catalog,
                 _rewind_subscription: rewind_subscription,
+                _run_subscription: run_subscription,
                 running: false,
                 result: None,
                 grid,
@@ -493,7 +505,8 @@ impl DatabasePanel {
         if workbench.running {
             return;
         }
-        let sql = workbench.editor.read(cx).value().to_string();
+        let editor = workbench.editor.read(cx);
+        let sql = sql_to_run(&editor.selected_value(), &editor.value());
         if sql.trim().is_empty() {
             return;
         }
@@ -814,6 +827,11 @@ impl DatabasePanel {
                                 .disabled(running || busy)
                                 .label(if running { "Running…" } else { "Run" })
                                 .icon(GIconName::Play)
+                                .tooltip(if cfg!(target_os = "macos") {
+                                    "Run the selection, or everything (Cmd+Enter)"
+                                } else {
+                                    "Run the selection, or everything (Ctrl+Enter)"
+                                })
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.run_workbench_query(run_key.clone(), cx);
                                 })),
@@ -1064,6 +1082,16 @@ struct SerializedWorkbenchHistoryEntry {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 struct SerializedWorkbenchHistory {
     entries: Vec<SerializedWorkbenchHistoryEntry>,
+}
+
+/// What Run executes: the selected SQL, or the whole editor when nothing but
+/// whitespace is selected.
+fn sql_to_run(selected: &str, all: &str) -> String {
+    if selected.trim().is_empty() {
+        all.to_string()
+    } else {
+        selected.to_string()
+    }
 }
 
 /// A single-line preview of a (possibly multi-line) history entry, for the
@@ -1355,6 +1383,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_selection_runs_instead_of_the_whole_editor() {
+        let all = "select 1;\nselect 2;";
+        assert_eq!(sql_to_run("select 2;", all), "select 2;");
+        assert_eq!(sql_to_run("", all), all);
+        assert_eq!(sql_to_run(" \n", all), all);
+    }
 
     fn sample_result() -> QueryResult {
         QueryResult {
