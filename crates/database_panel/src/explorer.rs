@@ -8,19 +8,19 @@
 use database_backend::{ConnectionConfig, ConnectionId, TableInfo, ViewInfo};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName as GIconName, Sizable as _, Size,
+    Sizable as _, Size,
     badge::Badge,
     h_flex,
     input::Input,
-    list::ListItem,
     tree::{TreeState, tree},
     v_flex,
 };
 use ui::{Color, Label, LabelCommon as _, LabelSize};
 
+use crate::tree_row::schema_tree_row;
 use crate::{DatabasePanel, SchemaState};
 
 impl DatabasePanel {
@@ -98,7 +98,7 @@ impl DatabasePanel {
 
     fn render_schema_tree(
         &self,
-        _id: ConnectionId,
+        id: ConnectionId,
         tree_state: Option<gpui::Entity<TreeState>>,
     ) -> AnyElement {
         let Some(tree_state) = tree_state else {
@@ -115,42 +115,12 @@ impl DatabasePanel {
                 .into_any_element();
         };
 
-        tree(&tree_state, |ix, entry, is_selected, _window, cx| {
-            let level = entry.depth() as f32;
-            let is_folder = entry.is_folder();
-            let item = entry.item();
-
-            ListItem::new(ix)
-                .selected(is_selected)
-                .px(px(16.0 * level + 8.0))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .gap_1_5()
-                        .child(if is_folder {
-                            Icon::new(GIconName::Folder)
-                                .with_size(Size::XSmall)
-                                .text_color(cx.theme().foreground)
-                        } else {
-                            Icon::new(GIconName::ChevronRight)
-                                .with_size(Size::XSmall)
-                                .text_color(cx.theme().muted_foreground)
-                        })
-                        .child(
-                            Label::new(item.label.clone())
-                                .size(if is_folder {
-                                    LabelSize::Small
-                                } else {
-                                    LabelSize::XSmall
-                                })
-                                .weight(if is_folder {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                }),
-                        ),
-                )
+        let (tables, views) = match self.active_schema_state(id) {
+            Some(SchemaState::Loaded { tables, views }) => (tables.clone(), views.clone()),
+            _ => Default::default(),
+        };
+        tree(&tree_state, move |ix, entry, is_selected, _window, cx| {
+            schema_tree_row(ix, entry, is_selected, &tables, &views, cx)
         })
         .into_any_element()
     }

@@ -67,6 +67,7 @@ mod sql_highlight;
 #[allow(dead_code)]
 mod sql_snippets;
 mod sql_types;
+mod tree_row;
 mod workbench;
 
 use workbench::WorkbenchState;

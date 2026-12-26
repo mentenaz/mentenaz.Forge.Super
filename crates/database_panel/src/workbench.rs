@@ -39,7 +39,7 @@ use gpui_component::{
     resizable::{h_resizable, resizable_panel, v_resizable},
     spinner::Spinner,
     table::{DataTable, TableState},
-    tree::{TreeEntry, TreeState, tree},
+    tree::{TreeState, tree},
     v_flex,
 };
 use workspace::{Item, Workspace};
@@ -49,6 +49,7 @@ use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider}
 use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::SqlDialect;
 use crate::sql_types::{ColumnMeta, TableRef};
+use crate::tree_row::schema_tree_row;
 use crate::{DatabasePanel, SchemaKey, SchemaState};
 
 fn sql_string_literal(value: &str) -> String {
@@ -637,40 +638,15 @@ impl DatabasePanel {
     ) -> impl IntoElement {
         let key = key.clone();
         let panel = cx.entity();
+        let (tables, views) = match self.schemas.get(&key) {
+            Some(SchemaState::Loaded { tables, views }) => (tables.clone(), views.clone()),
+            _ => Default::default(),
+        };
 
         let tree_element: gpui::AnyElement = match tree_state {
-            Some(tree_state) => tree(
-                &tree_state,
-                |ix, entry: &TreeEntry, is_selected, _window, cx| {
-                    let is_folder = entry.is_folder();
-                    let item = entry.item();
-                    gpui_component::list::ListItem::new(ix)
-                        .selected(is_selected)
-                        .px(gpui::px(16.0 * entry.depth() as f32 + 8.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .gap_1_5()
-                                .child(
-                                    Icon::new(if is_folder {
-                                        GIconName::Folder
-                                    } else {
-                                        GIconName::ChevronRight
-                                    })
-                                    .with_size(Size::XSmall)
-                                    .text_color(
-                                        if is_folder {
-                                            cx.theme().foreground
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        },
-                                    ),
-                                )
-                                .child(Label::new(item.label.clone()).text_xs()),
-                        )
-                },
-            )
+            Some(tree_state) => tree(&tree_state, move |ix, entry, is_selected, _window, cx| {
+                schema_tree_row(ix, entry, is_selected, &tables, &views, cx)
+            })
             .context_menu({
                 let panel = panel.clone();
                 let key = key.clone();

@@ -214,9 +214,16 @@ static STARTUP_TIME: OnceLock<Instant> = OnceLock::new();
 /// gpui-component's for anything Zed doesn't have — e.g. `icons/chevron-down.svg`.
 struct AppAssets;
 
+// Icons the database panel's schema tree needs that neither Zed's assets nor
+// gpui-component's default bundle include.
+gpui_component_assets::icon_assets!(SchemaTreeIcons, [KeyRound, Layers]);
+
 impl gpui::AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         if let Ok(Some(data)) = Assets.load(path) {
+            return Ok(Some(data));
+        }
+        if let Some(data) = SchemaTreeIcons.load(path)? {
             return Ok(Some(data));
         }
         gpui_component_assets::Assets.load(path)
@@ -224,6 +231,7 @@ impl gpui::AssetSource for AppAssets {
 
     fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
         let mut entries = Assets.list(path)?;
+        entries.extend(SchemaTreeIcons.list(path)?);
         entries.extend(gpui_component_assets::Assets.list(path)?);
         Ok(entries)
     }

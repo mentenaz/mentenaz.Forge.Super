@@ -4990,6 +4990,7 @@ dependencies = [
  "editor",
  "gpui",
  "gpui-component",
+ "gpui-kit-assets",
  "gpui_flow",
  "gpui_tokio",
  "language",
