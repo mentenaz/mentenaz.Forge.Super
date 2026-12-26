@@ -14,7 +14,9 @@
 use std::ops::Range;
 
 use gpui::{Context, HighlightStyle, Window, hsla};
-use gpui_component::input::{EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope};
+use gpui_component::input::{
+    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, Rope,
+};
 
 const KEYWORD_COLOR: fn() -> gpui::Hsla = || hsla(286.0 / 360.0, 0.60, 0.72, 1.0);
 const STRING_COLOR: fn() -> gpui::Hsla = || hsla(95.0 / 360.0, 0.45, 0.62, 1.0);
@@ -22,14 +24,85 @@ const NUMBER_COLOR: fn() -> gpui::Hsla = || hsla(29.0 / 360.0, 0.70, 0.62, 1.0);
 const COMMENT_COLOR: fn() -> gpui::Hsla = || hsla(220.0 / 360.0, 0.12, 0.55, 1.0);
 
 const KEYWORDS: &[&str] = &[
-    "select", "from", "where", "insert", "into", "values", "update", "set", "delete", "create",
-    "table", "alter", "drop", "add", "column", "join", "inner", "left", "right", "outer", "full",
-    "on", "and", "or", "not", "null", "is", "as", "order", "by", "group", "having", "limit",
-    "offset", "distinct", "union", "all", "in", "exists", "between", "like", "case", "when",
-    "then", "else", "end", "default", "primary", "key", "foreign", "references", "index",
-    "unique", "view", "if", "with", "asc", "desc", "count", "sum", "avg", "min", "max", "cast",
-    "returning", "begin", "commit", "rollback", "transaction", "grant", "revoke", "database",
-    "schema", "constraint", "check", "cascade", "restrict", "true", "false",
+    "select",
+    "from",
+    "where",
+    "insert",
+    "into",
+    "values",
+    "update",
+    "set",
+    "delete",
+    "create",
+    "table",
+    "alter",
+    "drop",
+    "add",
+    "column",
+    "join",
+    "inner",
+    "left",
+    "right",
+    "outer",
+    "full",
+    "on",
+    "and",
+    "or",
+    "not",
+    "null",
+    "is",
+    "as",
+    "order",
+    "by",
+    "group",
+    "having",
+    "limit",
+    "offset",
+    "distinct",
+    "union",
+    "all",
+    "in",
+    "exists",
+    "between",
+    "like",
+    "case",
+    "when",
+    "then",
+    "else",
+    "end",
+    "default",
+    "primary",
+    "key",
+    "foreign",
+    "references",
+    "index",
+    "unique",
+    "view",
+    "if",
+    "with",
+    "asc",
+    "desc",
+    "count",
+    "sum",
+    "avg",
+    "min",
+    "max",
+    "cast",
+    "returning",
+    "begin",
+    "commit",
+    "rollback",
+    "transaction",
+    "grant",
+    "revoke",
+    "database",
+    "schema",
+    "constraint",
+    "check",
+    "cascade",
+    "restrict",
+    "true",
+    "false",
 ];
 
 /// Classifies `text` into style runs covering it end to end — `styles()`'
@@ -42,7 +115,10 @@ fn classify(text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut runs: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     let mut i = 0;
 
-    let push = |start: usize, end: usize, style: HighlightStyle, runs: &mut Vec<(Range<usize>, HighlightStyle)>| {
+    let push = |start: usize,
+                end: usize,
+                style: HighlightStyle,
+                runs: &mut Vec<(Range<usize>, HighlightStyle)>| {
         if start == end {
             return;
         }
@@ -107,7 +183,11 @@ fn classify(text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
             while i < len && (bytes[i] as char).is_ascii_digit() {
                 i += 1;
             }
-            if i < len && bytes[i] as char == '.' && i + 1 < len && (bytes[i + 1] as char).is_ascii_digit() {
+            if i < len
+                && bytes[i] as char == '.'
+                && i + 1 < len
+                && (bytes[i + 1] as char).is_ascii_digit()
+            {
                 i += 1;
                 while i < len && (bytes[i] as char).is_ascii_digit() {
                     i += 1;
@@ -120,12 +200,19 @@ fn classify(text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
         // Word: an identifier or keyword.
         if c.is_ascii_alphabetic() || c == '_' {
             let start = i;
-            while i < len && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_') {
+            while i < len && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] as char == '_')
+            {
                 i += 1;
             }
             let word = &text[start..i];
-            let is_keyword = KEYWORDS.iter().any(|keyword| keyword.eq_ignore_ascii_case(word));
-            let word_style = if is_keyword { style(KEYWORD_COLOR()) } else { HighlightStyle::default() };
+            let is_keyword = KEYWORDS
+                .iter()
+                .any(|keyword| keyword.eq_ignore_ascii_case(word));
+            let word_style = if is_keyword {
+                style(KEYWORD_COLOR())
+            } else {
+                HighlightStyle::default()
+            };
             push(start, i, word_style, &mut runs);
             continue;
         }
@@ -140,7 +227,10 @@ fn classify(text: &str) -> Vec<(Range<usize>, HighlightStyle)> {
 }
 
 fn style(color: gpui::Hsla) -> HighlightStyle {
-    HighlightStyle { color: Some(color), ..Default::default() }
+    HighlightStyle {
+        color: Some(color),
+        ..Default::default()
+    }
 }
 
 /// The `InputHighlighter` this module installs on every workbench editor.

@@ -60,6 +60,12 @@ mod inspector;
 mod ir;
 mod layout;
 mod persistence;
+mod sql_completion;
+mod sql_highlight;
+// Ported whole; its Tab-expansion helpers are not wired up yet.
+#[allow(dead_code)]
+mod sql_snippets;
+mod sql_types;
 mod workbench;
 
 use workbench::WorkbenchState;
@@ -788,7 +794,9 @@ impl DatabasePanel {
             })
             .ok();
             loop {
-                let busy = this.update(cx, |this, _| this.registry_busy).unwrap_or(false);
+                let busy = this
+                    .update(cx, |this, _| this.registry_busy)
+                    .unwrap_or(false);
                 if !busy {
                     break;
                 }
@@ -862,7 +870,11 @@ impl DatabasePanel {
         } else {
             format!("{name} is not connected")
         };
-        let retry_label = if failure.is_some() { "Retry" } else { "Connect" };
+        let retry_label = if failure.is_some() {
+            "Retry"
+        } else {
+            "Connect"
+        };
         let key = key.clone();
 
         v_flex()
@@ -1035,9 +1047,8 @@ impl DatabasePanel {
                         let items = schema_tree_items(&schema.tables, &schema.views, "");
                         match this.workbench_tree_states.get(&key) {
                             Some(tree_state) => {
-                                tree_state.update(cx, |tree_state, cx| {
-                                    tree_state.set_items(items, cx)
-                                });
+                                tree_state
+                                    .update(cx, |tree_state, cx| tree_state.set_items(items, cx));
                             }
                             // A workbench restored before its database had a
                             // schema (not cached, and not connected until
@@ -1397,10 +1408,14 @@ impl DatabasePanel {
 
         match db_type {
             DbType::Sqlite => self.connect(id, cx),
-            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle if !password.is_empty() => {
+            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle
+                if !password.is_empty() =>
+            {
                 self.save_password_and_connect(config, password, cx);
             }
-            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle => self.connect(id, cx),
+            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle => {
+                self.connect(id, cx)
+            }
         }
     }
 

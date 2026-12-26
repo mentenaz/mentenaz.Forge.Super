@@ -13,27 +13,27 @@
 //! on `DatabasePanel`, one per `(connection, database)`, so it isn't lost if
 //! the tab is closed and reopened.
 //!
-//! Autocomplete is schema-driven, not LSP-backed: `SqlSchemaCompletionProvider`
-//! implements the editor's plain `CompletionProvider` trait directly (no
-//! spawned language server, no JSON-RPC) — it just matches the word at the
-//! cursor against a `Rc<RefCell<Vec<String>>>` of the active schema's table
-//! and column names, refreshed whenever the schema is (re)fetched.
+//! The editor is `gpui_component`'s code editor. Completion comes from
+//! `crate::sql_completion` (keywords, functions, snippets, tables and the
+//! columns of referenced tables), reading a catalog that is replaced whenever
+//! the schema is (re)fetched.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use database_backend::{ConnectionId, ConnectionRegistry, QueryResult};
-use editor::{CompletionProvider, Editor};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName as GIconName, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     h_flex,
+    input::{Editor, EditorState, InputEditsEvent},
+    label::Label,
     menu::PopupMenuItem,
     resizable::{h_resizable, resizable_panel},
     spinner::Spinner,
@@ -41,11 +41,12 @@ use gpui_component::{
     tree::{TreeEntry, TreeState, tree},
     v_flex,
 };
-use language::{self, ToOffset};
-use project::{self, CompletionDisplayOptions};
-use ui::{Color, Label, LabelCommon as _, LabelSize};
 use workspace::{Item, Workspace};
 
+use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
+use crate::sql_highlight::SqlHighlighter;
+use crate::sql_snippets::SqlDialect;
+use crate::sql_types::{ColumnMeta, TableRef};
 use crate::{DatabasePanel, SchemaKey, SchemaState};
 
 /// A row/statement cap on the results table — this crate doesn't virtualize
@@ -260,95 +261,18 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
 /// How many past statements `history` keeps, per `(connection, database)`.
 const MAX_HISTORY_ENTRIES: usize = 50;
 
-/// One `(connection, database)`'s live workbench: its editor, autocomplete
-/// candidates, and last run's outcome. Created lazily the first time the
+/// One `(connection, database)`'s live workbench: its editor, completion
+/// catalog, and last run's outcome. Created lazily the first time the
 /// workbench is opened for that key (see `DatabasePanel::open_workbench`);
 /// `history` is seeded from `DatabasePanel::workbench_history` at that point.
 pub(crate) struct WorkbenchState {
-    editor: Entity<Editor>,
-    completion_candidates: Rc<RefCell<Vec<String>>>,
+    editor: Entity<EditorState>,
+    catalog: Catalog,
+    /// Moves the caret to a snippet's marker after it is inserted.
+    _rewind_subscription: Subscription,
     running: bool,
     result: Option<Result<QueryResult, String>>,
     history: Vec<String>,
-}
-
-/// Feeds the editor's autocomplete popover from a shared, mutable list of
-/// candidate names instead of a language server — see this module's doc
-/// comment. Matching is a plain case-insensitive prefix match on the word
-/// immediately behind the cursor.
-struct SqlSchemaCompletionProvider {
-    candidates: Rc<RefCell<Vec<String>>>,
-}
-
-impl CompletionProvider for SqlSchemaCompletionProvider {
-    fn completions(
-        &self,
-        buffer: &Entity<language::Buffer>,
-        buffer_position: language::Anchor,
-        _trigger: editor::CompletionContext,
-        _window: &mut Window,
-        cx: &mut Context<Editor>,
-    ) -> Task<anyhow::Result<Vec<project::CompletionResponse>>> {
-        let buffer = buffer.read(cx);
-        let mut count_back = 0;
-        for ch in buffer.reversed_chars_at(buffer_position) {
-            if ch.is_alphanumeric() || ch == '_' {
-                count_back += 1;
-            } else {
-                break;
-            }
-        }
-
-        let start_anchor =
-            buffer.anchor_before(buffer_position.to_offset(buffer).saturating_sub(count_back));
-        let replace_range = start_anchor..buffer_position;
-        let snapshot = buffer.text_snapshot();
-        let query: String = snapshot.text_for_range(replace_range.clone()).collect();
-        let normalized_query = query.to_lowercase();
-        let candidates = self.candidates.borrow().clone();
-
-        cx.background_spawn(async move {
-            let completions = candidates
-                .into_iter()
-                .filter(|name| name.to_lowercase().starts_with(&normalized_query))
-                .map(|name| project::Completion {
-                    replace_range: replace_range.clone(),
-                    new_text: name.clone(),
-                    label: language::CodeLabel::plain(name, None),
-                    documentation: None,
-                    source: project::CompletionSource::Custom,
-                    icon_path: None,
-                    icon_color: None,
-                    match_start: None,
-                    snippet_deduplication_key: None,
-                    insert_text_mode: None,
-                    confirm: None,
-                    group: None,
-                })
-                .collect();
-
-            Ok(vec![project::CompletionResponse {
-                completions,
-                display_options: CompletionDisplayOptions {
-                    dynamic_width: true,
-                },
-                is_incomplete: false,
-            }])
-        })
-    }
-
-    fn is_completion_trigger(
-        &self,
-        _buffer: &Entity<language::Buffer>,
-        _position: language::Anchor,
-        text: &str,
-        _trigger_in_words: bool,
-        _cx: &mut Context<Editor>,
-    ) -> bool {
-        text.chars()
-            .last()
-            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-    }
 }
 
 /// The schema object a workbench tree row belongs to, decoded from its
@@ -391,47 +315,61 @@ impl DatabasePanel {
         if self.workbenches.contains_key(key) {
             return;
         }
-        let candidates = Rc::new(RefCell::new(self.schema_candidate_names(key)));
-        let provider_candidates = candidates.clone();
-        let language_registry = self
-            .workspace
-            .upgrade()
-            .map(|workspace| workspace.read(cx).app_state().languages.clone());
-        let buffer = cx.new(|cx| language::Buffer::local("", cx));
-        if let Some(language_registry) = language_registry.clone() {
-            buffer.update(cx, |buffer, _cx| {
-                buffer.set_language_registry(language_registry);
-            });
-        }
-        let language_buffer = buffer.clone();
+        let catalog: Catalog = Rc::new(RefCell::new(self.completion_catalog(key)));
+        let dialect = self
+            .connections
+            .iter()
+            .find(|connection| connection.id == key.0)
+            .map(|connection| SqlDialect::from_db_type(connection.db_type))
+            .unwrap_or_default();
+        let rewind = Rc::new(SnippetRewind::default());
+        let provider = Rc::new(SqlCompletionProvider {
+            catalog: catalog.clone(),
+            rewind: rewind.clone(),
+            dialect,
+        });
         let editor = cx.new(|cx| {
-            let mut editor = Editor::for_buffer(buffer, None, window, cx);
-            editor.set_completion_provider(Some(Rc::new(SqlSchemaCompletionProvider {
-                candidates: provider_candidates,
-            })));
-            editor.set_show_completions_on_input(Some(true));
-            editor.set_placeholder_text("Write SQL...", window, cx);
+            let mut editor = EditorState::new(window, cx)
+                .language("sql")
+                .line_number(true)
+                .soft_wrap(false)
+                .placeholder("Write SQL...");
+            editor.set_highlighter_factory(
+                Rc::new(|_: &str| Some(Box::new(SqlHighlighter::new()) as _)),
+                cx,
+            );
+            let lsp = editor.lsp_mut();
+            lsp.completion_provider = Some(provider);
+            lsp.completion_menu.max_width = px(440.);
+            lsp.set_completion_highlighter(Rc::new(sql_completion::highlight_prefix));
             editor
         });
-        if let Some(language_registry) = language_registry {
-            cx.spawn({
-                let buffer = language_buffer;
-                async move |_, cx| {
-                    if let Ok(language) = language_registry.language_for_name("SQL").await {
-                        buffer.update(cx, |buffer, cx| {
-                            buffer.set_language_async(Some(language), cx);
-                        });
-                    }
+        let rewind_subscription =
+            cx.subscribe(&editor, move |_, editor, event: &InputEditsEvent, cx| {
+                let Some((edit, text)) = event.edits().last() else {
+                    return;
+                };
+                if edit.start_byte > edit.new_end_byte || edit.new_end_byte > text.len() {
+                    return;
                 }
-            })
-            .detach();
-        }
+                let inserted = text.slice(edit.start_byte..edit.new_end_byte).to_string();
+                let Some(caret) = rewind.caret_for(&inserted) else {
+                    return;
+                };
+                let target = edit.start_byte + caret;
+                cx.defer(move |cx| {
+                    editor.update(cx, |editor, cx| {
+                        editor.set_selections(vec![(target..target, false)], cx);
+                    });
+                });
+            });
         let history = self.workbench_history.get(key).cloned().unwrap_or_default();
         self.workbenches.insert(
             key.clone(),
             WorkbenchState {
                 editor,
-                completion_candidates: candidates,
+                catalog,
+                _rewind_subscription: rewind_subscription,
                 running: false,
                 result: None,
                 history,
@@ -490,35 +428,47 @@ impl DatabasePanel {
         });
     }
 
-    /// Every table/view name plus its columns, for `key`'s currently loaded
-    /// schema — the completion provider's candidate list. Empty when the
-    /// schema hasn't loaded (or failed), which just means no suggestions
-    /// show yet, not a broken editor.
-    fn schema_candidate_names(&self, key: &SchemaKey) -> Vec<String> {
+    /// The tables and views of `key`'s currently loaded schema, with their
+    /// columns. Empty when the schema hasn't loaded (or failed), which leaves
+    /// only keywords, functions and snippets to suggest.
+    fn completion_catalog(&self, key: &SchemaKey) -> Vec<(TableRef, Vec<ColumnMeta>)> {
         let Some(SchemaState::Loaded { tables, views }) = self.schemas.get(key) else {
             return Vec::new();
         };
-        let mut names = Vec::new();
-        for table in tables.iter() {
-            names.push(table.name.clone());
-            names.extend(table.columns.iter().map(|column| column.name.clone()));
-        }
-        for view in views.iter() {
-            names.push(view.name.clone());
-            names.extend(view.columns.iter().map(|column| column.name.clone()));
-        }
-        names.sort();
-        names.dedup();
-        names
+        let entry = |name: &str, kind: &str, columns: &[database_backend::ColumnInfo]| {
+            let table = TableRef {
+                schema: None,
+                name: name.to_string(),
+                kind: kind.to_string(),
+                row_estimate: None,
+            };
+            let columns = columns
+                .iter()
+                .map(|column| ColumnMeta {
+                    name: column.name.clone(),
+                    type_name: Some(column.type_name.clone()),
+                    nullable: Some(column.nullable),
+                })
+                .collect();
+            (table, columns)
+        };
+        tables
+            .iter()
+            .map(|table| entry(&table.name, "table", &table.columns))
+            .chain(
+                views
+                    .iter()
+                    .map(|view| entry(&view.name, "view", &view.columns)),
+            )
+            .collect()
     }
 
-    /// Refreshes `key`'s open workbench's completion candidates in place —
-    /// called after a schema (re)fetch completes, so autocomplete never
-    /// keeps serving names from a stale/previous schema.
+    /// Replaces `key`'s completion catalog after a schema (re)fetch, so
+    /// completion never keeps serving names from a previous schema.
     pub(crate) fn refresh_workbench_candidates(&mut self, key: &SchemaKey) {
-        let names = self.schema_candidate_names(key);
+        let catalog = self.completion_catalog(key);
         if let Some(workbench) = self.workbenches.get(key) {
-            *workbench.completion_candidates.borrow_mut() = names;
+            *workbench.catalog.borrow_mut() = catalog;
         }
     }
 
@@ -533,7 +483,7 @@ impl DatabasePanel {
     ) {
         if let Some(workbench) = self.workbenches.get(key) {
             workbench.editor.update(cx, |editor, cx| {
-                editor.set_text(sql, window, cx);
+                editor.set_value(sql, window, cx);
             });
         }
     }
@@ -576,7 +526,7 @@ impl DatabasePanel {
         if workbench.running {
             return;
         }
-        let sql = workbench.editor.read(cx).text(cx);
+        let sql = workbench.editor.read(cx).value().to_string();
         if sql.trim().is_empty() {
             return;
         }
@@ -673,7 +623,7 @@ impl DatabasePanel {
                         .with_size(Size::Large)
                         .text_color(cx.theme().muted_foreground),
                 )
-                .child(Label::new("Workbench state unavailable.").size(LabelSize::Default))
+                .child(Label::new("Workbench state unavailable.").text_sm())
                 .into_any_element();
         };
 
@@ -740,7 +690,7 @@ impl DatabasePanel {
                                         },
                                     ),
                                 )
-                                .child(Label::new(item.label.clone()).size(LabelSize::XSmall)),
+                                .child(Label::new(item.label.clone()).text_xs()),
                         )
                 },
             )
@@ -787,8 +737,8 @@ impl DatabasePanel {
                 .py_6()
                 .child(
                     Label::new("No schema loaded")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element(),
         };
@@ -819,9 +769,9 @@ impl DatabasePanel {
                         .border_color(cx.theme().border)
                         .child(
                             Label::new("History")
-                                .size(LabelSize::XSmall)
-                                .weight(FontWeight::BOLD)
-                                .color(Color::Muted),
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(cx.theme().muted_foreground),
                         )
                         .child(
                             div()
@@ -887,8 +837,8 @@ impl DatabasePanel {
                     .border_color(cx.theme().border)
                     .child(
                         Label::new("SQL Workbench")
-                            .size(LabelSize::Small)
-                            .weight(FontWeight::BOLD),
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD),
                     )
                     .child(
                         h_flex().gap_2().items_center().child(
@@ -910,7 +860,11 @@ impl DatabasePanel {
                     .h(gpui::px(220.))
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(workbench.editor.clone()),
+                    .child(
+                        Editor::new(&workbench.editor)
+                            .bordered(false)
+                            .h(relative(1.)),
+                    ),
             )
             .child(
                 div()
@@ -951,8 +905,8 @@ impl DatabasePanel {
                 .child(Spinner::new().with_size(Size::Medium))
                 .child(
                     Label::new("Running…")
-                        .size(LabelSize::Default)
-                        .color(Color::Muted),
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element();
         }
@@ -965,15 +919,15 @@ impl DatabasePanel {
                 .gap_2()
                 .child(
                     Label::new("No query run yet")
-                        .size(LabelSize::Default)
-                        .weight(FontWeight::MEDIUM),
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .child(
                     Label::new(
                         "Write SQL above and click Run, or right-click a table on the left.",
                     )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element(),
             Some(Err(message)) => v_flex()
@@ -990,18 +944,14 @@ impl DatabasePanel {
                         )
                         .child(
                             Label::new("Query failed")
-                                .size(LabelSize::Default)
-                                .weight(FontWeight::BOLD),
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD),
                         ),
                 )
-                .child(
-                    Label::new(message)
-                        .size(LabelSize::Small)
-                        .color(Color::Error),
-                )
+                .child(Label::new(message).text_sm().text_color(cx.theme().danger))
                 .into_any_element(),
             Some(Ok(result)) => self
-                .render_query_result_table(key, &result, window)
+                .render_query_result_table(key, &result, window, cx)
                 .into_any_element(),
         }
     }
@@ -1011,19 +961,20 @@ impl DatabasePanel {
         key: &SchemaKey,
         result: &QueryResult,
         window: &mut Window,
+        cx: &App,
     ) -> impl IntoElement {
         if let Some(rows_affected) = result.rows_affected {
             return v_flex()
                 .gap_1()
                 .child(
                     Label::new(format!("{rows_affected} row(s) affected"))
-                        .size(LabelSize::Default)
-                        .weight(FontWeight::MEDIUM),
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .child(
                     Label::new(format!("{} ms", result.exec_ms))
-                        .size(LabelSize::XSmall)
-                        .color(Color::Muted),
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element();
         }
@@ -1035,8 +986,8 @@ impl DatabasePanel {
                 .py_10()
                 .child(
                     Label::new("Query returned no columns")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element();
         }
@@ -1055,19 +1006,19 @@ impl DatabasePanel {
                     .items_center()
                     .child(
                         Label::new(format!("{total_rows} row(s)"))
-                            .size(LabelSize::Small)
-                            .weight(FontWeight::MEDIUM),
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
                         Label::new(format!("{} ms", result.exec_ms))
-                            .size(LabelSize::XSmall)
-                            .color(Color::Muted),
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
                     )
                     .when(total_rows > MAX_DISPLAYED_ROWS, |this| {
                         this.child(
                             Label::new(format!("showing first {MAX_DISPLAYED_ROWS}"))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Warning),
+                                .text_xs()
+                                .text_color(cx.theme().warning),
                         )
                     })
                     .child(render_query_result_actions(key, result)),
@@ -1103,12 +1054,12 @@ impl DatabasePanel {
                                     .flex_none()
                                     .whitespace_nowrap()
                                     .child(match cell {
-                                        Some(value) => Label::new(value.clone())
-                                            .size(LabelSize::Small)
-                                            .into_any_element(),
+                                        Some(value) => {
+                                            Label::new(value.clone()).text_sm().into_any_element()
+                                        }
                                         None => Label::new("NULL")
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted)
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
                                             .into_any_element(),
                                     })
                             }))
@@ -1202,7 +1153,7 @@ fn one_line_preview(sql: &str) -> String {
 /// `DatabasePanel::open_workbench_tab`'s button.
 fn open(
     database_panel: Entity<DatabasePanel>,
-    editor: Entity<Editor>,
+    editor: Entity<EditorState>,
     key: SchemaKey,
     title: SharedString,
     workspace: &mut Workspace,
@@ -1229,7 +1180,7 @@ fn open(
 /// a view inside `DatabasePanel`. A thin shell: all state and rendering
 /// logic live on `DatabasePanel`, reached through `database_panel`.
 pub struct WorkbenchTab {
-    editor: Entity<Editor>,
+    editor: Entity<EditorState>,
     database_panel: Entity<DatabasePanel>,
     key: SchemaKey,
     title: SharedString,
@@ -1244,7 +1195,7 @@ impl WorkbenchTab {
         database_panel: Entity<DatabasePanel>,
         key: SchemaKey,
         title: SharedString,
-        editor: Entity<Editor>,
+        editor: Entity<EditorState>,
         _cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -1422,9 +1373,15 @@ fn may_change_schema(sql: &str) -> bool {
         let mut rest = statement.trim_start();
         loop {
             if let Some(after) = rest.strip_prefix("--") {
-                rest = after.split_once('\n').map_or("", |(_, tail)| tail).trim_start();
+                rest = after
+                    .split_once('\n')
+                    .map_or("", |(_, tail)| tail)
+                    .trim_start();
             } else if let Some(after) = rest.strip_prefix("/*") {
-                rest = after.split_once("*/").map_or("", |(_, tail)| tail).trim_start();
+                rest = after
+                    .split_once("*/")
+                    .map_or("", |(_, tail)| tail)
+                    .trim_start();
             } else {
                 break;
             }
@@ -1452,7 +1409,9 @@ mod tests {
 
     #[test]
     fn a_ddl_statement_later_in_a_script_counts() {
-        assert!(may_change_schema("insert into t values (1);\ncreate index i on t (id);"));
+        assert!(may_change_schema(
+            "insert into t values (1);\ncreate index i on t (id);"
+        ));
         assert!(may_change_schema("select 1 from dual;; ; drop table t;"));
     }
 
