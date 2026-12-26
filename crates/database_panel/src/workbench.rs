@@ -46,11 +46,13 @@ use workspace::{Item, Workspace};
 
 use crate::result_grid::ResultGrid;
 use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
+use crate::sql_format::format_sql;
 use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::SqlDialect;
+use crate::sql_statements::statement_at;
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
-use crate::{CopyResultRow, DatabasePanel, SchemaKey, SchemaState};
+use crate::{CopyResultRow, DatabasePanel, FormatSql, SchemaKey, SchemaState};
 
 fn sql_string_literal(value: &str) -> String {
     let mut literal = String::with_capacity(value.len() + 2);
@@ -131,6 +133,31 @@ fn serialize_query_result_as_json(result: &QueryResult) -> String {
     serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// One field as RFC 4180 writes it.
+fn csv_field(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\"")).into()
+    } else {
+        value.into()
+    }
+}
+
+/// A header line and one line per row; `NULL` is an empty field.
+fn serialize_query_result_as_csv(result: &QueryResult) -> String {
+    let mut csv = String::new();
+    let header = result.columns.iter().map(|name| csv_field(name));
+    csv.push_str(&header.collect::<Vec<_>>().join(","));
+    csv.push_str("\r\n");
+    for row in &result.rows {
+        let fields = row
+            .iter()
+            .map(|cell| csv_field(cell.as_deref().unwrap_or_default()));
+        csv.push_str(&fields.collect::<Vec<_>>().join(","));
+        csv.push_str("\r\n");
+    }
+    csv
+}
+
 fn export_text(content: String, suggested_name: &str, cx: &mut App) {
     let directory = std::path::PathBuf::default();
     let dialog = cx.prompt_for_new_path(&directory, Some(suggested_name));
@@ -159,6 +186,8 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
     let copy_json_result = result.clone();
     let export_sql_result = result.clone();
     let export_json_result = result.clone();
+    let copy_csv_result = result.clone();
+    let export_csv_result = result.clone();
 
     h_flex()
         .gap_1()
@@ -215,6 +244,34 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                     export_text(
                         serialize_query_result_as_json(export_json_result.as_ref()),
                         "query-results.json",
+                        cx,
+                    );
+                }),
+        )
+        .child(
+            Button::new(format!("workbench-copy-csv-{}-{}", key.0.0, key.1))
+                .with_size(Size::Small)
+                .compact()
+                .icon(GIconName::Copy)
+                .label("Copy CSV")
+                .tooltip("Copy all result rows as CSV")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        serialize_query_result_as_csv(copy_csv_result.as_ref()),
+                    ));
+                }),
+        )
+        .child(
+            Button::new(format!("workbench-export-csv-{}-{}", key.0.0, key.1))
+                .with_size(Size::Small)
+                .compact()
+                .icon(GIconName::File)
+                .label("Export CSV")
+                .tooltip("Export all result rows as CSV")
+                .on_click(move |_, _, cx| {
+                    export_text(
+                        serialize_query_result_as_csv(export_csv_result.as_ref()),
+                        "query-results.csv",
                         cx,
                     );
                 }),
@@ -284,12 +341,7 @@ impl DatabasePanel {
             return;
         }
         let catalog: Catalog = Rc::new(RefCell::new(self.completion_catalog(key)));
-        let dialect = self
-            .connections
-            .iter()
-            .find(|connection| connection.id == key.0)
-            .map(|connection| SqlDialect::from_db_type(connection.db_type))
-            .unwrap_or_default();
+        let dialect = self.sql_dialect(key.0);
         let rewind = Rc::new(SnippetRewind::default());
         let provider = Rc::new(SqlCompletionProvider {
             catalog: catalog.clone(),
@@ -338,8 +390,15 @@ impl DatabasePanel {
             &editor,
             move |this, editor, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter {
-                    secondary: true, ..
-                } => this.run_workbench_query(editor_key.clone(), cx),
+                    secondary: true,
+                    shift,
+                } => {
+                    if *shift {
+                        this.run_statement_at_cursor(editor_key.clone(), cx);
+                    } else {
+                        this.run_workbench_query(editor_key.clone(), cx);
+                    }
+                }
                 InputEvent::Change => {
                     let text = editor.read(cx).value().to_string();
                     this.set_workbench_draft(editor_key.clone(), text, cx);
@@ -504,6 +563,65 @@ impl DatabasePanel {
     /// `mem::take`/`registry_busy` dance (see its doc comment) — the query is
     /// `&self`, but the task must still own the registry to stay `'static`.
     fn run_workbench_query(&mut self, key: SchemaKey, cx: &mut Context<Self>) {
+        let Some(workbench) = self.workbenches.get(&key) else {
+            return;
+        };
+        let editor = workbench.editor.read(cx);
+        let sql = sql_to_run(&editor.selected_value(), &editor.value());
+        self.run_workbench_sql(key, sql, cx);
+    }
+
+    /// Runs only the statement the cursor is in.
+    fn run_statement_at_cursor(&mut self, key: SchemaKey, cx: &mut Context<Self>) {
+        let Some(workbench) = self.workbenches.get(&key) else {
+            return;
+        };
+        let dialect = self.sql_dialect(key.0);
+        let editor = workbench.editor.read(cx);
+        let text = editor.value();
+        let Some(sql) = statement_at(&text, editor.cursor(), dialect).map(str::to_string) else {
+            return;
+        };
+        self.run_workbench_sql(key, sql, cx);
+    }
+
+    fn sql_dialect(&self, id: ConnectionId) -> SqlDialect {
+        self.connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map(|connection| SqlDialect::from_db_type(connection.db_type))
+            .unwrap_or_default()
+    }
+
+    /// Lays out the selected SQL, or the whole editor, as one undo step.
+    fn format_workbench_sql(
+        &mut self,
+        key: &SchemaKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbenches.get(key) else {
+            return;
+        };
+        let text = workbench.editor.update(cx, |editor, cx| {
+            let selected = editor.selected_value();
+            let formatted = if selected.trim().is_empty() {
+                let formatted = format_sql(&editor.value())?;
+                let all = 0..editor.value().len();
+                editor.set_selections(vec![(all, false)], cx);
+                formatted
+            } else {
+                format_sql(&selected)?
+            };
+            editor.replace(formatted, window, cx);
+            Some(editor.value().to_string())
+        });
+        if let Some(text) = text {
+            self.set_workbench_draft(key.clone(), text, cx);
+        }
+    }
+
+    fn run_workbench_sql(&mut self, key: SchemaKey, sql: String, cx: &mut Context<Self>) {
         if self.registry_busy || !self.live_keys.contains(&key) {
             return;
         }
@@ -515,8 +633,6 @@ impl DatabasePanel {
         if workbench.running {
             return;
         }
-        let editor = workbench.editor.read(cx);
-        let sql = sql_to_run(&editor.selected_value(), &editor.value());
         if sql.trim().is_empty() {
             return;
         }
@@ -810,10 +926,15 @@ impl DatabasePanel {
             && matches!(&result, Some(Ok(result))
                 if result.rows_affected.is_none() && !result.columns.is_empty());
 
+        let format_key = key.clone();
+        let format_button_key = key.clone();
         v_flex()
             .id(("workbench-editor", id.0))
             .size_full()
             .min_w_0()
+            .on_action(cx.listener(move |this, _: &FormatSql, window, cx| {
+                this.format_workbench_sql(&format_key, window, cx);
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -831,21 +952,39 @@ impl DatabasePanel {
                             .font_weight(FontWeight::BOLD),
                     )
                     .child(
-                        h_flex().gap_2().items_center().child(
-                            Button::new(("run-query", id.0))
-                                .primary()
-                                .disabled(running || busy)
-                                .label(if running { "Running…" } else { "Run" })
-                                .icon(GIconName::Play)
-                                .tooltip(if cfg!(target_os = "macos") {
-                                    "Run the selection, or everything (Cmd+Enter)"
-                                } else {
-                                    "Run the selection, or everything (Ctrl+Enter)"
-                                })
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.run_workbench_query(run_key.clone(), cx);
-                                })),
-                        ),
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new(("format-query", id.0))
+                                    .ghost()
+                                    .label("Format")
+                                    .tooltip("Lay out the SQL (Shift+Alt+F)")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.format_workbench_sql(
+                                                &format_button_key,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                            )
+                            .child(
+                                Button::new(("run-query", id.0))
+                                    .primary()
+                                    .disabled(running || busy)
+                                    .label(if running { "Running…" } else { "Run" })
+                                    .icon(GIconName::Play)
+                                    .tooltip(if cfg!(target_os = "macos") {
+                                        "Run the selection, or everything (Cmd+Enter)"
+                                    } else {
+                                        "Run the selection, or everything (Ctrl+Enter)"
+                                    })
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.run_workbench_query(run_key.clone(), cx);
+                                    })),
+                            ),
                     ),
             )
             .child(
@@ -1528,6 +1667,22 @@ mod tests {
         assert_eq!(
             serialize_query_result_as_sql(&result),
             "SELECT NULL AS \"id\" WHERE 1 = 0;\n"
+        );
+    }
+
+    #[test]
+    fn serializes_query_result_as_csv() {
+        let result = QueryResult {
+            columns: vec!["id".to_string(), "a,b".to_string()],
+            rows: vec![
+                vec![Some("1".to_string()), Some("say \"hi\",\nbye".to_string())],
+                vec![Some("2".to_string()), None],
+            ],
+            ..QueryResult::default()
+        };
+        assert_eq!(
+            serialize_query_result_as_csv(&result),
+            "id,\"a,b\"\r\n1,\"say \"\"hi\"\",\nbye\"\r\n2,\r\n"
         );
     }
 

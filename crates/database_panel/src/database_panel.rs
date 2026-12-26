@@ -62,10 +62,12 @@ mod layout;
 mod persistence;
 mod result_grid;
 mod sql_completion;
+mod sql_format;
 mod sql_highlight;
 // Ported whole; its Tab-expansion helpers are not wired up yet.
 #[allow(dead_code)]
 mod sql_snippets;
+mod sql_statements;
 mod sql_types;
 mod tree_row;
 mod workbench;
@@ -323,7 +325,9 @@ actions!(
         /// Toggles focus on the Database panel.
         ToggleFocus,
         /// Copies the selected row of a query result.
-        CopyResultRow
+        CopyResultRow,
+        /// Lays out the SQL in the workbench editor.
+        FormatSql
     ]
 );
 
@@ -337,6 +341,21 @@ pub fn bind_keys(cx: &mut App) {
             gpui_component::input::ShowCompletions,
             Some("Input && mode == editor"),
         ),
+        // Runs the statement at the cursor; plain Ctrl+Enter is the
+        // editor's own binding.
+        gpui::KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-enter"
+            } else {
+                "ctrl-shift-enter"
+            },
+            gpui_component::input::Enter {
+                secondary: true,
+                shift: true,
+            },
+            Some("Input && mode == editor"),
+        ),
+        gpui::KeyBinding::new("shift-alt-f", FormatSql, Some("Input && mode == editor")),
         gpui::KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-c"

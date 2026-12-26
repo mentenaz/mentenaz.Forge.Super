@@ -5000,6 +5000,7 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
+ "sqlformat",
  "ui",
  "workspace",
  "zed_credentials_provider",
