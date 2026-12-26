@@ -10,6 +10,10 @@ pub enum DatabaseError {
     #[error("connection failed: {0}")]
     Connection(String),
 
+    /// The server rejected a statement; the text is what it said.
+    #[error("{0}")]
+    Query(String),
+
     #[error("connection not found: {0:?}")]
     NotFound(crate::connection::ConnectionId),
 

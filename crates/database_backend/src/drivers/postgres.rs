@@ -111,6 +111,21 @@ fn quote_ident(name: &str) -> String {
 /// keyword upfront the way the MySQL driver has to. Simple-query results
 /// come back already stringified (Postgres's text wire format), so no
 /// per-type cell conversion is needed here either.
+/// The server's own message: `tokio_postgres` displays every one of them as
+/// just "db error".
+fn query_error(error: tokio_postgres::Error) -> DatabaseError {
+    let Some(server) = error.as_db_error() else {
+        return DatabaseError::Connection(format!("SQL error: {error}"));
+    };
+    let mut message = format!("{}: {}", server.severity(), server.message());
+    for (label, text) in [("Detail", server.detail()), ("Hint", server.hint())] {
+        if let Some(text) = text {
+            message.push_str(&format!("\n{label}: {text}"));
+        }
+    }
+    DatabaseError::Query(message)
+}
+
 pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, DatabaseError> {
     use tokio_postgres::SimpleQueryMessage;
 
@@ -118,7 +133,7 @@ pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, Da
     let messages = client
         .simple_query(sql)
         .await
-        .map_err(|e| DatabaseError::Connection(format!("SQL error: {e}")))?;
+        .map_err(query_error)?;
 
     let mut columns: Vec<String> = Vec::new();
     let mut rows: Vec<Vec<Option<String>>> = Vec::new();
