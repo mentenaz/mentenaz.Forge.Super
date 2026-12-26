@@ -337,7 +337,15 @@ pub fn bind_keys(cx: &mut App) {
             gpui_component::input::ShowCompletions,
             Some("Input && mode == editor"),
         ),
-        gpui::KeyBinding::new("secondary-c", CopyResultRow, Some("DataTable")),
+        gpui::KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            },
+            CopyResultRow,
+            Some("DataTable"),
+        ),
     ]);
 }
 
@@ -2930,5 +2938,14 @@ mod tests {
     fn the_empty_name_a_sqlite_file_lives_under_is_not_listed() {
         let names = remembered_names(&live(&[(1, "")]), &parked(&[]), ConnectionId(1));
         assert!(names.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod key_binding_tests {
+    /// A keystroke GPUI cannot parse panics here, not when Forge starts.
+    #[gpui::test]
+    fn the_key_bindings_parse(cx: &mut gpui::TestAppContext) {
+        cx.update(super::bind_keys);
     }
 }
