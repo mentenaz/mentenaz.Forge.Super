@@ -233,7 +233,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
     let export_sql_result = result.clone();
     let export_json_result = result.clone();
     let copy_csv_result = result.clone();
-    let export_csv_result = result.clone();
+    let export_csv_result = result;
 
     h_flex()
         .gap_1()
@@ -695,6 +695,7 @@ impl DatabasePanel {
         let dialect = match db_type {
             Some(DbType::MsSql) => Dialect::TSql,
             Some(DbType::MySql) => Dialect::MySql,
+            Some(DbType::Oracle) => Dialect::Oracle,
             _ => Dialect::Postgres,
         };
         sql_guard::is_read_only(sql, dialect)
@@ -2000,7 +2001,7 @@ mod tests {
 
         assert_eq!(first_to_show(&[rows.clone(), none.clone()]), 0);
         assert_eq!(first_to_show(&[none.clone(), none.clone()]), 1);
-        assert_eq!(first_to_show(&[rows.clone(), failed.clone()]), 1);
+        assert_eq!(first_to_show(&[rows, failed.clone()]), 1);
         assert_eq!(outcome_label(1, &none), "2: 2 affected");
         assert_eq!(outcome_label(0, &failed), "1: error");
         assert_eq!(statement_error("no".into(), 0, 1), "no");

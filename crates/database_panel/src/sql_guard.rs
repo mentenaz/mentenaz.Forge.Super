@@ -9,8 +9,10 @@
 /// Whose quoting and statement rules to apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialect {
-    /// PostgreSQL, and the fallback for SQLite and Oracle.
+    /// PostgreSQL, and the fallback for SQLite.
     Postgres,
+    /// Oracle: PostgreSQL's keyword rules with Oracle's quoting and comments.
+    Oracle,
     MySql,
     TSql,
 }
@@ -25,7 +27,7 @@ pub(crate) fn is_read_only(sql: &str, dialect: Dialect) -> bool {
 fn check(sql: &str, dialect: Dialect) -> Result<(), NotReadOnly> {
     let cleaned = strip_literals_and_comments(sql, dialect, true)?;
     match dialect {
-        Dialect::Postgres | Dialect::MySql => check_script(&cleaned, dialect),
+        Dialect::Postgres | Dialect::MySql | Dialect::Oracle => check_script(&cleaned, dialect),
         Dialect::TSql => split_batches(&cleaned)
             .into_iter()
             .try_for_each(|batch| check_script(batch, dialect)),
@@ -179,7 +181,7 @@ fn check_script(cleaned: &str, dialect: Dialect) -> Result<(), NotReadOnly> {
         };
 
         let allowed = match dialect {
-            Dialect::Postgres | Dialect::MySql => POSTGRES_ALLOWED_PREFIXES,
+            Dialect::Postgres | Dialect::MySql | Dialect::Oracle => POSTGRES_ALLOWED_PREFIXES,
             Dialect::TSql => TSQL_ALLOWED_PREFIXES,
         };
         if !allowed.contains(&first.as_str()) {
@@ -187,7 +189,9 @@ fn check_script(cleaned: &str, dialect: Dialect) -> Result<(), NotReadOnly> {
         }
 
         match dialect {
-            Dialect::Postgres | Dialect::MySql => check_postgres_statement(&tokens)?,
+            Dialect::Postgres | Dialect::MySql | Dialect::Oracle => {
+                check_postgres_statement(&tokens)?
+            }
             Dialect::TSql => check_tsql_statement(&tokens)?,
         }
     }
@@ -436,8 +440,8 @@ fn strip_literals_and_comments(
                 i += 2;
                 let mut depth = 1usize;
                 while i < chars.len() && depth > 0 {
-                    // MySQL comments do not nest: the first `*/` ends them.
-                    if dialect != Dialect::MySql
+                    // MySQL and Oracle comments do not nest: the first `*/` ends them.
+                    if !matches!(dialect, Dialect::MySql | Dialect::Oracle)
                         && chars[i] == '/'
                         && chars.get(i + 1) == Some(&'*')
                     {
@@ -479,9 +483,7 @@ fn strip_literals_and_comments(
                 cleaned.push_str(" __QIDENT__ ");
             }
             // A `$` straight after a name belongs to it (`a$$`), and opens no quote.
-            '$' if dialect == Dialect::Postgres
-                && !(i > 0 && is_name_char(chars[i - 1])) =>
-            {
+            '$' if dialect == Dialect::Postgres && !(i > 0 && is_name_char(chars[i - 1])) => {
                 if let Some(delimiter_len) = dollar_quote_delimiter_len(&chars[i..]) {
                     let delimiter = &chars[i..i + delimiter_len];
                     i += delimiter_len;
@@ -505,6 +507,45 @@ fn strip_literals_and_comments(
                     cleaned.push('$');
                     i += 1;
                 }
+            }
+            // Oracle's alternative quoting, `q'{ it's }'`, read as the driver's
+            // statement splitter reads it.
+            'q' | 'Q'
+                if dialect == Dialect::Oracle
+                    && chars.get(i + 1) == Some(&'\'')
+                    && i + 2 < chars.len() =>
+            {
+                let before = |back: usize| i.checked_sub(back).map(|at| chars[at]);
+                if before(1).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    // `nq'...'` is also a literal, but the splitter does not know it.
+                    if before(1).is_some_and(|c| c.eq_ignore_ascii_case(&'n'))
+                        && !before(2).is_some_and(is_name_char)
+                    {
+                        return Err(NotReadOnly);
+                    }
+                    cleaned.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                let close = match chars[i + 2] {
+                    '[' => ']',
+                    '{' => '}',
+                    '<' => '>',
+                    '(' => ')',
+                    other => other,
+                };
+                i += 3;
+                loop {
+                    if i >= chars.len() {
+                        return Err(NotReadOnly);
+                    }
+                    if chars[i] == close && chars.get(i + 1) == Some(&'\'') {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                cleaned.push(' ');
             }
             quote @ ('\'' | '"') => {
                 let single_quoted = quote == '\'';
@@ -672,6 +713,25 @@ mod tests {
             "select $$delete$$, $tag$drop$tag$",
             Dialect::Postgres
         ));
+    }
+
+    #[test]
+    fn oracle_quoting_and_comments_follow_oracle() {
+        for sql in [
+            "select q'{'}' from dual; delete from t; select q'{'}' from dual",
+            "select /* /* */ 1 from dual; delete from t; select /* */ 1 from dual",
+            "select nq'{'}' from dual",
+            "select q'{unterminated' from dual",
+        ] {
+            assert!(!is_read_only(sql, Dialect::Oracle), "{sql}");
+        }
+        for sql in [
+            "select q'{it's; delete}' from dual",
+            "select Q'!drop!' from dual",
+            "select seq from t where name = 'q'",
+        ] {
+            assert!(is_read_only(sql, Dialect::Oracle), "{sql}");
+        }
     }
 
     #[test]
