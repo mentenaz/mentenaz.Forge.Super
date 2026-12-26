@@ -103,8 +103,10 @@ pub async fn execute_query(client: &mut MsSqlClient, sql: &str) -> Result<QueryR
     let sql_error = |e: tiberius::error::Error| DatabaseError::Query(e.to_string());
     // `CREATE VIEW` and friends must be alone in their batch.
     let first_word = sql
-        .split_whitespace()
-        .next()
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("--"))
+        .and_then(|line| line.split_whitespace().next())
         .unwrap_or_default()
         .to_ascii_uppercase();
     let batch = if matches!(first_word.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE") {

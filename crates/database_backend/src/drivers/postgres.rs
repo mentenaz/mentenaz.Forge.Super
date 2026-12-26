@@ -205,15 +205,26 @@ fn load_root_certs() -> rustls::RootCertStore {
     store
 }
 
+/// How a table of `schema` is named in the panel: `public` ones by their name
+/// alone, the others as `schema.name`.
+fn display_name(schema: &str, name: &str) -> String {
+    if schema == "public" {
+        name.to_string()
+    } else {
+        format!("{schema}.{name}")
+    }
+}
+
 /// Discovers every user table's columns/foreign keys/indexes, and every
-/// view's columns and defining SQL, in the connected database's `public`
-/// schema.
+/// view's columns and defining SQL, in all of the connected database's schemas
+/// except PostgreSQL's own.
 pub async fn fetch_schema(client: &Client) -> Result<Schema, DatabaseError> {
     let table_rows = client
         .query(
-            "SELECT table_name FROM information_schema.tables \
-             WHERE table_schema = 'public' AND table_type = 'BASE TABLE' \
-             ORDER BY table_name",
+            "SELECT table_schema, table_name FROM information_schema.tables \
+             WHERE table_schema <> 'information_schema' AND table_schema NOT LIKE 'pg\\_%' \
+               AND table_type = 'BASE TABLE' \
+             ORDER BY table_schema <> 'public', table_schema, table_name",
             &[],
         )
         .await
@@ -221,12 +232,13 @@ pub async fn fetch_schema(client: &Client) -> Result<Schema, DatabaseError> {
 
     let mut tables = Vec::with_capacity(table_rows.len());
     for row in table_rows {
-        let name: String = row.get(0);
-        let columns = table_columns(client, &name).await?;
-        let foreign_keys = table_foreign_keys(client, &name).await?;
-        let indexes = table_indexes(client, &name).await?;
+        let schema: String = row.get(0);
+        let name: String = row.get(1);
+        let columns = table_columns(client, &schema, &name).await?;
+        let foreign_keys = table_foreign_keys(client, &schema, &name).await?;
+        let indexes = table_indexes(client, &schema, &name).await?;
         tables.push(TableInfo {
-            name,
+            name: display_name(&schema, &name),
             columns,
             foreign_keys,
             indexes,
@@ -235,8 +247,9 @@ pub async fn fetch_schema(client: &Client) -> Result<Schema, DatabaseError> {
 
     let view_rows = client
         .query(
-            "SELECT table_name, view_definition FROM information_schema.views \
-             WHERE table_schema = 'public' ORDER BY table_name",
+            "SELECT table_schema, table_name, view_definition FROM information_schema.views \
+             WHERE table_schema <> 'information_schema' AND table_schema NOT LIKE 'pg\\_%' \
+             ORDER BY table_schema <> 'public', table_schema, table_name",
             &[],
         )
         .await
@@ -244,16 +257,25 @@ pub async fn fetch_schema(client: &Client) -> Result<Schema, DatabaseError> {
 
     let mut views = Vec::with_capacity(view_rows.len());
     for row in view_rows {
-        let name: String = row.get(0);
-        let definition: Option<String> = row.get(1);
-        let columns = table_columns(client, &name).await?;
-        views.push(ViewInfo { name, columns, definition: definition.unwrap_or_default() });
+        let schema: String = row.get(0);
+        let name: String = row.get(1);
+        let definition: Option<String> = row.get(2);
+        let columns = table_columns(client, &schema, &name).await?;
+        views.push(ViewInfo {
+            name: display_name(&schema, &name),
+            columns,
+            definition: definition.unwrap_or_default(),
+        });
     }
 
     Ok(Schema { tables, views })
 }
 
-async fn table_columns(client: &Client, table: &str) -> Result<Vec<ColumnInfo>, DatabaseError> {
+async fn table_columns(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ColumnInfo>, DatabaseError> {
     let rows = client
         .query(
             "SELECT c.column_name, c.data_type, c.is_nullable = 'YES', \
@@ -262,12 +284,13 @@ async fn table_columns(client: &Client, table: &str) -> Result<Vec<ColumnInfo>, 
                  JOIN information_schema.table_constraints tc \
                      ON tc.constraint_name = kcu.constraint_name \
                      AND tc.constraint_type = 'PRIMARY KEY' \
-                 WHERE kcu.table_name = c.table_name AND kcu.column_name = c.column_name \
+                 WHERE kcu.table_schema = c.table_schema AND kcu.table_name = c.table_name \
+                     AND tc.table_schema = c.table_schema AND kcu.column_name = c.column_name \
              ) AS is_primary_key \
              FROM information_schema.columns c \
-             WHERE c.table_schema = 'public' AND c.table_name = $1 \
+             WHERE c.table_schema = $2 AND c.table_name = $1 \
              ORDER BY c.ordinal_position",
-            &[&table],
+            &[&table, &schema],
         )
         .await
         .map_err(|e| DatabaseError::Connection(format!("failed to read columns for {table}: {e}")))?;
@@ -283,7 +306,11 @@ async fn table_columns(client: &Client, table: &str) -> Result<Vec<ColumnInfo>, 
         .collect())
 }
 
-async fn table_foreign_keys(client: &Client, table: &str) -> Result<Vec<ForeignKey>, DatabaseError> {
+async fn table_foreign_keys(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<ForeignKey>, DatabaseError> {
     // Uses pg_catalog (pg_constraint / pg_attribute / pg_class) rather than
     // information_schema — this is the same query that works in the original
     // Forge Tauri implementation and is reliable on Supabase's pooler where
@@ -300,7 +327,8 @@ async fn table_foreign_keys(client: &Client, table: &str) -> Result<Vec<ForeignK
         .query(
             "SELECT a.attname  AS from_column, \
                     c.relname  AS to_table, \
-                    af.attname AS to_column \
+                    af.attname AS to_column, \
+                    tn.nspname AS to_schema \
              FROM   pg_constraint con \
              JOIN   pg_attribute  a  ON  a.attrelid  = con.conrelid \
                                      AND a.attnum    = ANY(con.conkey) \
@@ -309,10 +337,11 @@ async fn table_foreign_keys(client: &Client, table: &str) -> Result<Vec<ForeignK
              JOIN   pg_class      cl ON  cl.oid      = con.conrelid \
              JOIN   pg_class      c  ON  c.oid       = con.confrelid \
              JOIN   pg_namespace  n  ON  n.oid       = cl.relnamespace \
+             JOIN   pg_namespace  tn ON  tn.oid      = c.relnamespace \
              WHERE  con.contype = 'f' \
                AND  cl.relname  = $1 \
-               AND  n.nspname   = 'public'",
-            &[&table],
+               AND  n.nspname   = $2",
+            &[&table, &schema],
         )
         .await
         .map_err(|e| {
@@ -323,7 +352,7 @@ async fn table_foreign_keys(client: &Client, table: &str) -> Result<Vec<ForeignK
         .into_iter()
         .map(|row| ForeignKey {
             from_column: row.get(0),
-            to_table: row.get(1),
+            to_table: display_name(row.get(3), row.get(1)),
             to_column: row.get(2),
         })
         .collect())
@@ -335,12 +364,16 @@ async fn table_foreign_keys(client: &Client, table: &str) -> Result<Vec<ForeignK
 /// them out). `unnest(...) WITH ORDINALITY` walks `pg_index.indkey` (the
 /// index's column numbers, in key order) so `array_agg` can aggregate
 /// column names back in that same order instead of alphabetically.
-async fn table_indexes(client: &Client, table: &str) -> Result<Vec<IndexInfo>, DatabaseError> {
+async fn table_indexes(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<IndexInfo>, DatabaseError> {
     let rows = client
         .query(
             "SELECT i.relname, ix.indisunique, array_agg(a.attname ORDER BY ord.n) \
              FROM pg_class t \
-             JOIN pg_namespace ns ON ns.oid = t.relnamespace AND ns.nspname = 'public' \
+             JOIN pg_namespace ns ON ns.oid = t.relnamespace AND ns.nspname = $2 \
              JOIN pg_index ix ON t.oid = ix.indrelid \
              JOIN pg_class i ON i.oid = ix.indexrelid \
              JOIN unnest(ix.indkey) WITH ORDINALITY AS ord(attnum, n) ON true \
@@ -348,7 +381,7 @@ async fn table_indexes(client: &Client, table: &str) -> Result<Vec<IndexInfo>, D
              WHERE t.relname = $1 AND t.relkind = 'r' \
              GROUP BY i.relname, ix.indisunique \
              ORDER BY i.relname",
-            &[&table],
+            &[&table, &schema],
         )
         .await
         .map_err(|e| DatabaseError::Connection(format!("failed to read indexes for {table}: {e}")))?;
@@ -361,4 +394,13 @@ async fn table_indexes(client: &Client, table: &str) -> Result<Vec<IndexInfo>, D
             columns: row.get(2),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn only_other_schemas_are_spelled_out() {
+        assert_eq!(super::display_name("public", "books"), "books");
+        assert_eq!(super::display_name("sales", "orders"), "sales.orders");
+    }
 }

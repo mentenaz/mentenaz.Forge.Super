@@ -196,7 +196,7 @@ pub fn execute_query(conn: &Connection, sql: &str) -> Result<QueryResult, Databa
     let start = std::time::Instant::now();
     let mut stmt = conn
         .prepare(sql)
-        .map_err(|err| DatabaseError::Connection(format!("SQL error: {err}")))?;
+        .map_err(|err| DatabaseError::Query(err.to_string()))?;
     let column_count = stmt.column_count();
     let columns: Vec<String> = (0..column_count)
         .map(|i| stmt.column_name(i).unwrap_or("?").to_string())
@@ -206,10 +206,10 @@ pub fn execute_query(conn: &Connection, sql: &str) -> Result<QueryResult, Databa
     let mut truncated = false;
     let mut rows_iter = stmt
         .query([])
-        .map_err(|err| DatabaseError::Connection(format!("SQL error: {err}")))?;
+        .map_err(|err| DatabaseError::Query(err.to_string()))?;
     while let Some(row) = rows_iter
         .next()
-        .map_err(|err| DatabaseError::Connection(format!("SQL error: {err}")))?
+        .map_err(|err| DatabaseError::Query(err.to_string()))?
     {
         if rows.len() >= MAX_ROWS {
             truncated = true;

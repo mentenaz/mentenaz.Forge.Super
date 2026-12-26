@@ -49,7 +49,7 @@ use crate::result_grid::ResultGrid;
 use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
 use crate::sql_format::format_sql;
 use crate::sql_highlight::SqlHighlighter;
-use crate::sql_snippets::SqlDialect;
+use crate::sql_snippets::{SqlDialect, quote_qualified_identifier};
 use crate::sql_statements::{script_statements, statement_at};
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
@@ -535,9 +535,15 @@ impl DatabasePanel {
         let Some(SchemaState::Loaded { tables, views }) = self.schemas.get(key) else {
             return Vec::new();
         };
+        // PostgreSQL names tables outside `public` as `schema.name`.
+        let qualified = self.sql_dialect(key.0) == SqlDialect::Postgres;
         let entry = |name: &str, kind: &str, columns: &[database_backend::ColumnInfo]| {
+            let (schema, name) = match name.split_once('.').filter(|_| qualified) {
+                Some((schema, name)) => (Some(schema.to_string()), name),
+                None => (None, name),
+            };
             let table = TableRef {
-                schema: None,
+                schema,
                 name: name.to_string(),
                 kind: kind.to_string(),
                 row_estimate: None,
@@ -926,6 +932,7 @@ impl DatabasePanel {
             _ => Default::default(),
         };
 
+        let dialect = self.sql_dialect(id);
         let tree_element: gpui::AnyElement = match tree_state {
             Some(tree_state) => tree(&tree_state, move |ix, entry, is_selected, _window, cx| {
                 schema_tree_row(ix, entry, is_selected, &tables, &views, cx)
@@ -937,7 +944,7 @@ impl DatabasePanel {
                     let Some(name) = tree_row_object_name(entry.item().id.as_str()) else {
                         return menu;
                     };
-                    let name = name.to_string();
+                    let name = quote_qualified_identifier(name, dialect);
                     let panel_select = panel.clone();
                     let panel_where = panel.clone();
                     let name_select = name.clone();
