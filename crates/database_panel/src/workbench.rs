@@ -726,6 +726,9 @@ impl DatabasePanel {
             return;
         }
         if writes && production {
+            // An earlier result under the question would look like this ran.
+            workbench.outcomes.clear();
+            workbench.result = None;
             workbench.pending_write = Some(sql);
             cx.notify();
             return;
