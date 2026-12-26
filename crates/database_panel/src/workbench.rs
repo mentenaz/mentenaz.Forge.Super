@@ -29,6 +29,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
+use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName as GIconName, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
@@ -49,7 +50,7 @@ use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider}
 use crate::sql_format::format_sql;
 use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::SqlDialect;
-use crate::sql_statements::statement_at;
+use crate::sql_statements::{script_statements, statement_at};
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
 use crate::{CopyResultRow, DatabasePanel, FormatSql, SchemaKey, SchemaState};
@@ -140,6 +141,47 @@ fn csv_field(value: &str) -> std::borrow::Cow<'_, str> {
     } else {
         value.into()
     }
+}
+
+/// The tab to open after a run: the failure, else the last rows returned,
+/// else the last statement.
+fn first_to_show(outcomes: &[Result<Rc<QueryResult>, String>]) -> usize {
+    outcomes
+        .iter()
+        .position(Result::is_err)
+        .or_else(|| {
+            outcomes
+                .iter()
+                .rposition(|outcome| matches!(outcome, Ok(result) if !result.columns.is_empty()))
+        })
+        .unwrap_or(outcomes.len().saturating_sub(1))
+}
+
+fn outcome_label(index: usize, outcome: &Result<Rc<QueryResult>, String>) -> String {
+    let summary = match outcome {
+        Err(_) => "error".to_string(),
+        Ok(result) => match result.rows_affected {
+            Some(count) => format!("{count} affected"),
+            None => format!("{} row(s)", result.rows.len()),
+        },
+    };
+    format!("{}: {summary}", index + 1)
+}
+
+/// Says where a script stopped; a single statement's error stands alone.
+fn statement_error(message: String, index: usize, total: usize) -> String {
+    if total < 2 {
+        return message;
+    }
+    let rest = if index + 1 < total {
+        " The statements after it were not run."
+    } else {
+        ""
+    };
+    format!(
+        "{message}\n\nStatement {} of {total} failed.{rest}",
+        index + 1
+    )
 }
 
 /// A header line and one line per row; `NULL` is an empty field.
@@ -295,6 +337,10 @@ pub(crate) struct WorkbenchState {
     _editor_subscription: Subscription,
     running: bool,
     result: Option<Result<Rc<QueryResult>, String>>,
+    /// One outcome per statement of the last run; `result` is the one at
+    /// `shown`.
+    outcomes: Vec<Result<Rc<QueryResult>, String>>,
+    shown: usize,
     /// Kept across runs; it is handed each new result.
     grid: Entity<TableState<ResultGrid>>,
     history: Vec<String>,
@@ -417,6 +463,8 @@ impl DatabasePanel {
                 _editor_subscription: editor_subscription,
                 running: false,
                 result: None,
+                outcomes: Vec::new(),
+                shown: 0,
                 grid,
                 history,
             },
@@ -640,6 +688,7 @@ impl DatabasePanel {
         if let Some(workbench) = self.workbenches.get_mut(&key) {
             workbench.running = true;
             workbench.result = None;
+            workbench.outcomes.clear();
             workbench.history.retain(|entry| entry != &sql);
             workbench.history.insert(0, sql.clone());
             workbench.history.truncate(MAX_HISTORY_ENTRIES);
@@ -657,34 +706,42 @@ impl DatabasePanel {
         cx.notify();
 
         let refresh_schema = may_change_schema(&sql);
+        let statements = script_statements(&sql, self.sql_dialect(id));
         let registry = std::mem::take(&mut self.registry);
 
         cx.spawn(async move |this, cx| {
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
-                let outcome = registry.execute_query_database(id, &database, &sql).await;
-                anyhow::Ok((registry, outcome))
+                let total = statements.len();
+                let mut outcomes = Vec::with_capacity(total);
+                for (index, statement) in statements.iter().enumerate() {
+                    let outcome = registry
+                        .execute_query_database(id, &database, statement)
+                        .await;
+                    let failed = outcome.is_err();
+                    outcomes.push(
+                        outcome.map_err(|err| statement_error(err.to_string(), index, total)),
+                    );
+                    if failed {
+                        break;
+                    }
+                }
+                anyhow::Ok((registry, outcomes))
             })
             .await;
 
             this.update(cx, |this, cx| {
                 this.registry_busy = false;
                 match result {
-                    Ok((registry, outcome)) => {
+                    Ok((registry, outcomes)) => {
                         this.registry = registry;
                         if let Some(workbench) = this.workbenches.get_mut(&key) {
                             workbench.running = false;
-                            let outcome = outcome.map(Rc::new).map_err(|err| err.to_string());
-                            if let Ok(result) = &outcome {
-                                let result = result.clone();
-                                workbench.grid.update(cx, |grid, cx| {
-                                    grid.delegate_mut().set_result(result);
-                                    grid.clear_selection(cx);
-                                    grid.refresh(cx);
-                                    grid.scroll_to_row(0, cx);
-                                    grid.scroll_to_col(0, cx);
-                                });
-                            }
-                            workbench.result = Some(outcome);
+                            workbench.outcomes = outcomes
+                                .into_iter()
+                                .map(|outcome| outcome.map(Rc::new))
+                                .collect();
+                            let shown = first_to_show(&workbench.outcomes);
+                            this.show_outcome(&key, shown, cx);
                         }
                         // Even a failed script may have applied its earlier
                         // statements, so refresh regardless of the outcome.
@@ -711,6 +768,67 @@ impl DatabasePanel {
             .ok();
         })
         .detach();
+    }
+
+    /// Puts the outcome of one statement of the last run on screen.
+    fn show_outcome(&mut self, key: &SchemaKey, index: usize, cx: &mut Context<Self>) {
+        let Some(workbench) = self.workbenches.get_mut(key) else {
+            return;
+        };
+        let Some(outcome) = workbench.outcomes.get(index).cloned() else {
+            return;
+        };
+        if let Ok(result) = &outcome {
+            let result = result.clone();
+            workbench.grid.update(cx, |grid, cx| {
+                grid.delegate_mut().set_result(result);
+                grid.clear_selection(cx);
+                grid.refresh(cx);
+                grid.scroll_to_row(0, cx);
+                grid.scroll_to_col(0, cx);
+            });
+        }
+        workbench.shown = index;
+        workbench.result = Some(outcome);
+        cx.notify();
+    }
+
+    /// A tab per statement, when the last run had more than one.
+    fn render_result_tabs(
+        &self,
+        key: &SchemaKey,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let workbench = self.workbenches.get(key)?;
+        if workbench.outcomes.len() < 2 {
+            return None;
+        }
+        let key = key.clone();
+        let tabs = workbench
+            .outcomes
+            .iter()
+            .enumerate()
+            .map(|(index, outcome)| Tab::new().label(outcome_label(index, outcome)));
+        Some(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .child(
+                    TabBar::new(SharedString::from(format!(
+                        "workbench-result-tabs-{}-{}",
+                        key.0.0, key.1
+                    )))
+                    .underline()
+                    .selected_index(workbench.shown)
+                    .children(tabs)
+                    .on_click(cx.listener(
+                        move |this, index: &usize, _, cx| {
+                            this.show_outcome(&key, *index, cx);
+                        },
+                    )),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The workbench body: schema tree (left, with a context menu) and
@@ -1016,6 +1134,7 @@ impl DatabasePanel {
                                 .flex_col()
                                 .p_3()
                                 .when(!shows_grid, |this| this.overflow_scroll())
+                                .children(self.render_result_tabs(key, cx))
                                 .child(self.render_workbench_results(key, running, result, cx)),
                         ),
                     ),
@@ -1668,6 +1787,27 @@ mod tests {
             serialize_query_result_as_sql(&result),
             "SELECT NULL AS \"id\" WHERE 1 = 0;\n"
         );
+    }
+
+    #[test]
+    fn a_run_opens_on_the_failure_or_the_last_rows() {
+        let rows: Result<Rc<QueryResult>, String> = Ok(Rc::new(QueryResult {
+            columns: vec!["a".to_string()],
+            ..QueryResult::default()
+        }));
+        let none: Result<Rc<QueryResult>, String> = Ok(Rc::new(QueryResult {
+            rows_affected: Some(2),
+            ..QueryResult::default()
+        }));
+        let failed: Result<Rc<QueryResult>, String> = Err("no".to_string());
+
+        assert_eq!(first_to_show(&[rows.clone(), none.clone()]), 0);
+        assert_eq!(first_to_show(&[none.clone(), none.clone()]), 1);
+        assert_eq!(first_to_show(&[rows.clone(), failed.clone()]), 1);
+        assert_eq!(outcome_label(1, &none), "2: 2 affected");
+        assert_eq!(outcome_label(0, &failed), "1: error");
+        assert_eq!(statement_error("no".into(), 0, 1), "no");
+        assert!(statement_error("no".into(), 0, 3).contains("were not run"));
     }
 
     #[test]

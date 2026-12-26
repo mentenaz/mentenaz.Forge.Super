@@ -233,7 +233,7 @@ fn push_statement(
     });
 }
 
-fn split_statements(full_sql: &str, dialect: SqlDialect) -> Vec<Statement> {
+fn split_statements(full_sql: &str, dialect: SqlDialect, blank_lines: bool) -> Vec<Statement> {
     let bytes = full_sql.as_bytes();
     let len = bytes.len();
     let mut statements = Vec::new();
@@ -278,7 +278,7 @@ fn split_statements(full_sql: &str, dialect: SqlDialect) -> Vec<Statement> {
                 chunk_start = index + 1;
                 index += 1;
             }
-            b'\n' if paren_depth == 0 => {
+            b'\n' if blank_lines && paren_depth == 0 => {
                 let mut lookahead = index + 1;
                 let mut newlines = 1usize;
                 while lookahead < len && matches!(bytes[lookahead], b' ' | b'\t' | b'\r' | b'\n') {
@@ -328,9 +328,60 @@ fn pick_statement(statements: &[Statement], caret: usize) -> Option<Statement> {
 /// The statement the caret is in, or the one just before it, without its
 /// trailing `;`. `None` when there is no statement at all.
 pub(crate) fn statement_at(sql: &str, caret: usize, dialect: SqlDialect) -> Option<&str> {
-    let statements = split_statements(sql, dialect);
+    let statements = split_statements(sql, dialect, true);
     let statement = pick_statement(&statements, clamp_down(sql, caret))?;
     Some(&sql[statement.sql_start..statement.sql_end])
+}
+
+/// Words that open a block whose own semicolons must not split it. A column
+/// by one of these names only means the script runs as one piece.
+const BLOCK_KEYWORDS: &[&str] = &[
+    "BEGIN",
+    "DECLARE",
+    "PROCEDURE",
+    "PROC",
+    "FUNCTION",
+    "TRIGGER",
+];
+
+fn has_block(sql: &str, dialect: SqlDialect) -> bool {
+    let bytes = sql.as_bytes();
+    let mut index = 0;
+    let mut word = String::new();
+    while index < bytes.len() {
+        let next = skip_non_code(bytes, index, bytes.len(), dialect);
+        let byte = bytes[index];
+        if next.is_none() && (byte.is_ascii_alphanumeric() || byte == b'_') {
+            word.push(byte.to_ascii_uppercase() as char);
+        } else {
+            if BLOCK_KEYWORDS.contains(&word.as_str()) {
+                return true;
+            }
+            word.clear();
+        }
+        index = next.unwrap_or(index + 1);
+    }
+    BLOCK_KEYWORDS.contains(&word.as_str())
+}
+
+/// The statements to run one after another, for one result each. Unlike
+/// [`statement_at`] this splits only on `;` and `GO`: cutting a script at a
+/// blank line could run half of a statement. A script with a procedural block
+/// is left whole.
+pub(crate) fn script_statements(sql: &str, dialect: SqlDialect) -> Vec<String> {
+    let statements: Vec<String> = if has_block(sql, dialect) {
+        Vec::new()
+    } else {
+        split_statements(sql, dialect, false)
+            .into_iter()
+            .map(|statement| sql[statement.sql_start..statement.sql_end].to_string())
+            .collect()
+    };
+    if statements.len() > 1 {
+        statements
+    } else {
+        vec![sql.to_string()]
+    }
 }
 
 #[cfg(test)]
@@ -353,6 +404,22 @@ mod tests {
     fn semicolons_in_strings_and_comments_do_not_split() {
         let sql = "select 'a;b' -- c;d\n, 2;\nselect 3;";
         assert_eq!(at(sql, "a;").as_deref(), Some("select 'a;b' -- c;d\n, 2"));
+    }
+
+    #[test]
+    fn a_script_runs_statement_by_statement() {
+        let script = |sql| script_statements(sql, SqlDialect::Postgres);
+        assert_eq!(
+            script("select 1; -- one\nselect ';';\n-- the end"),
+            ["select 1", "select ';'"]
+        );
+        assert_eq!(
+            script("insert into t\n\nselect 1"),
+            ["insert into t\n\nselect 1"]
+        );
+        let block = "begin; update t set a = 1; commit;";
+        assert_eq!(script(block), [block]);
+        assert_eq!(script("select 'begin'; select 2").len(), 2);
     }
 
     #[test]
