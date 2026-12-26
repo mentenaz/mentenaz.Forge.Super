@@ -736,9 +736,20 @@ impl DatabasePanel {
                                     |(ix, entry)| {
                                         let sql = entry.clone();
                                         let key = key.clone();
+                                        let preview = one_line_preview(entry);
+                                        // A button centres its label, so the text is a
+                                        // full-width child instead.
                                         Button::new(("workbench-history-entry", ix))
                                             .ghost()
-                                            .label(one_line_preview(entry))
+                                            .w_full()
+                                            .accessibility_label(preview.clone())
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .text_left()
+                                                    .truncate()
+                                                    .child(preview),
+                                            )
                                             .on_click(cx.listener(
                                                 move |this, _: &ClickEvent, window, cx| {
                                                     this.insert_workbench_sql(

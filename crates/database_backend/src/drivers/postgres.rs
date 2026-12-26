@@ -126,6 +126,11 @@ pub async fn execute_query(client: &Client, sql: &str) -> Result<QueryResult, Da
 
     for message in messages {
         match message {
+            // Sent for every statement that has a result set, so a query that
+            // matches nothing still reports its columns.
+            SimpleQueryMessage::RowDescription(description) if rows.is_empty() => {
+                columns = description.iter().map(|c| c.name().to_string()).collect();
+            }
             SimpleQueryMessage::Row(row) => {
                 if columns.is_empty() {
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
