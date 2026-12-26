@@ -50,7 +50,7 @@ use crate::sql_highlight::SqlHighlighter;
 use crate::sql_snippets::SqlDialect;
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
-use crate::{DatabasePanel, SchemaKey, SchemaState};
+use crate::{CopyResultRow, DatabasePanel, SchemaKey, SchemaState};
 
 fn sql_string_literal(value: &str) -> String {
     let mut literal = String::with_capacity(value.len() + 2);
@@ -1023,6 +1023,18 @@ impl DatabasePanel {
                     .w_full()
                     .flex_1()
                     .min_h_0()
+                    .on_action({
+                        let grid = grid.clone();
+                        move |_: &CopyResultRow, _, cx| {
+                            let grid = grid.read(cx);
+                            let text = grid
+                                .selected_row()
+                                .and_then(|row_ix| grid.delegate().row_copy(row_ix));
+                            if let Some(text) = text {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                        }
+                    })
                     .child(DataTable::new(&grid).stripe(true).with_size(Size::Small)),
             )
             .into_any_element()

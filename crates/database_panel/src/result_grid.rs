@@ -6,11 +6,13 @@ use std::rc::Rc;
 
 use database_backend::QueryResult;
 use gpui::{
-    App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, div, px,
+    App, ClipboardItem, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString, Stateful, Styled as _,
+    Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _,
+    menu::{PopupMenu, PopupMenuItem},
     table::{Column, TableDelegate, TableState},
 };
 
@@ -60,12 +62,39 @@ fn columns_for(result: &QueryResult) -> Vec<Column> {
 pub(crate) struct ResultGrid {
     columns: Vec<Column>,
     result: Rc<QueryResult>,
+    /// The column of the cell last right-clicked, for the row's menu.
+    menu_column: Option<usize>,
 }
 
 impl ResultGrid {
     pub(crate) fn set_result(&mut self, result: Rc<QueryResult>) {
         self.columns = columns_for(&result);
         self.result = result;
+        self.menu_column = None;
+    }
+
+    /// A cell's value as copied: exactly as returned, `NULL` spelled out. The
+    /// row-number column is not part of the result.
+    fn cell_copy(&self, row_ix: usize, col_ix: usize) -> Option<String> {
+        let index = col_ix.checked_sub(1)?;
+        let cell = self.result.rows.get(row_ix)?.get(index)?;
+        Some(cell.as_deref().unwrap_or("NULL").to_string())
+    }
+
+    /// A row as one tab-separated line, which pastes into a spreadsheet as
+    /// cells. Tabs and line breaks inside a value become spaces.
+    pub(crate) fn row_copy(&self, row_ix: usize) -> Option<String> {
+        let row = self.result.rows.get(row_ix)?;
+        Some(
+            row.iter()
+                .map(|cell| {
+                    cell.as_deref()
+                        .unwrap_or("NULL")
+                        .replace(['\t', '\r', '\n'], " ")
+                })
+                .collect::<Vec<_>>()
+                .join("\t"),
+        )
     }
 
     /// The cell's value, `None` for SQL `NULL`. Column 0 is the row number,
@@ -100,6 +129,44 @@ impl TableDelegate for ResultGrid {
         self.columns.get(col_ix).cloned().unwrap_or_default()
     }
 
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        // Runs before the clicked cell records its column, so a click beside
+        // the cells does not leave the previous one behind.
+        div()
+            .id(("row", row_ix))
+            .capture_any_mouse_down(cx.listener(|table, event: &MouseDownEvent, _, _| {
+                if event.button == MouseButton::Right {
+                    table.delegate_mut().menu_column = None;
+                }
+            }))
+    }
+
+    fn context_menu(
+        &mut self,
+        row_ix: usize,
+        mut menu: PopupMenu,
+        _window: &mut Window,
+        _cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let cell = self
+            .menu_column
+            .and_then(|col_ix| self.cell_copy(row_ix, col_ix));
+        let row = self.row_copy(row_ix);
+        for (label, text) in [("Copy cell", cell), ("Copy row", row)] {
+            if let Some(text) = text {
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                }));
+            }
+        }
+        menu
+    }
+
     fn render_th(
         &mut self,
         col_ix: usize,
@@ -125,7 +192,13 @@ impl TableDelegate for ResultGrid {
         let muted = col_ix == 0 || self.value(row_ix, col_ix).is_none();
         let mut cell = div()
             .id(("result-cell", col_ix))
-            .w_full()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |table, _, _, _| {
+                    table.delegate_mut().menu_column = Some(col_ix);
+                }),
+            )
             .truncate()
             .child(self.text(row_ix, col_ix));
         if muted {
@@ -176,6 +249,17 @@ mod tests {
         assert_eq!(grid.text(0, 2).as_ref(), "two lines");
         assert_eq!(grid.text(1, 2).as_ref(), "NULL");
         assert_eq!(grid.value(1, 2), None);
+    }
+
+    #[test]
+    fn cells_and_rows_are_copied_as_returned() {
+        let mut grid = ResultGrid::default();
+        grid.set_result(Rc::new(result()));
+        assert_eq!(grid.cell_copy(0, 2).as_deref(), Some("two\nlines"));
+        assert_eq!(grid.cell_copy(1, 2).as_deref(), Some("NULL"));
+        assert_eq!(grid.cell_copy(0, 0), None);
+        assert_eq!(grid.row_copy(0).as_deref(), Some("1\ttwo lines"));
+        assert_eq!(grid.row_copy(9), None);
     }
 
     #[test]

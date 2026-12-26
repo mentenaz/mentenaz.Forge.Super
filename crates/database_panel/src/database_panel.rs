@@ -321,19 +321,24 @@ actions!(
     database_panel,
     [
         /// Toggles focus on the Database panel.
-        ToggleFocus
+        ToggleFocus,
+        /// Copies the selected row of a query result.
+        CopyResultRow
     ]
 );
 
-/// Ctrl+Space asks the SQL editor for suggestions; `gpui-component` has the
-/// action but no default key for it. Call after every keymap reload, which
-/// clears the bindings.
+/// Ctrl+Space asks the SQL editor for suggestions (`gpui-component` has the
+/// action but no default key for it) and Ctrl+C copies the selected result
+/// row. Call after every keymap reload, which clears the bindings.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new(
-        "ctrl-space",
-        gpui_component::input::ShowCompletions,
-        Some("Input && mode == editor"),
-    )]);
+    cx.bind_keys([
+        gpui::KeyBinding::new(
+            "ctrl-space",
+            gpui_component::input::ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
+        gpui::KeyBinding::new("secondary-c", CopyResultRow, Some("DataTable")),
+    ]);
 }
 
 /// Registers the Database panel's actions on every workspace. Call once at
