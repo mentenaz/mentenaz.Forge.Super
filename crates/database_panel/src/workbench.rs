@@ -226,6 +226,27 @@ fn export_text(content: String, suggested_name: &str, cx: &mut App) {
     .detach();
 }
 
+/// The query showing the first rows of `from` (a table, or a join), in the
+/// words of `db_type`.
+pub(crate) fn preview_sql(db_type: DbType, from: &str) -> String {
+    match db_type {
+        DbType::MsSql => format!("SELECT TOP 100 * FROM {from};"),
+        DbType::Oracle => format!("SELECT * FROM {from} FETCH FIRST 100 ROWS ONLY;"),
+        DbType::Postgres | DbType::MySql | DbType::Sqlite => {
+            format!("SELECT * FROM {from} LIMIT 100;")
+        }
+    }
+}
+
+/// How the copy and export tooltips name the rows they hold.
+fn copied_rows(kept: usize, truncated: bool) -> String {
+    if truncated {
+        format!("only the first {kept} result rows")
+    } else {
+        "all result rows".to_string()
+    }
+}
+
 fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl IntoElement {
     let result = Rc::new(result.clone());
     let copy_sql_result = result.clone();
@@ -233,7 +254,9 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
     let export_sql_result = result.clone();
     let export_json_result = result.clone();
     let copy_csv_result = result.clone();
-    let export_csv_result = result;
+    let export_csv_result = result.clone();
+    // A cut result must not be passed on as if it were the whole one.
+    let rows = copied_rows(result.rows.len(), result.truncated);
 
     h_flex()
         .gap_1()
@@ -244,7 +267,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::Copy)
                 .label("Copy SQL")
-                .tooltip("Copy all result rows as SQL")
+                .tooltip(format!("Copy {rows} as SQL"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         serialize_query_result_as_sql(copy_sql_result.as_ref()),
@@ -257,7 +280,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::Copy)
                 .label("Copy JSON")
-                .tooltip("Copy all result rows as JSON")
+                .tooltip(format!("Copy {rows} as JSON"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         serialize_query_result_as_json(copy_json_result.as_ref()),
@@ -270,7 +293,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::File)
                 .label("Export SQL")
-                .tooltip("Export all result rows as SQL")
+                .tooltip(format!("Export {rows} as SQL"))
                 .on_click(move |_, _, cx| {
                     export_text(
                         serialize_query_result_as_sql(export_sql_result.as_ref()),
@@ -285,7 +308,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::File)
                 .label("Export JSON")
-                .tooltip("Export all result rows as JSON")
+                .tooltip(format!("Export {rows} as JSON"))
                 .on_click(move |_, _, cx| {
                     export_text(
                         serialize_query_result_as_json(export_json_result.as_ref()),
@@ -300,7 +323,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::Copy)
                 .label("Copy CSV")
-                .tooltip("Copy all result rows as CSV")
+                .tooltip(format!("Copy {rows} as CSV"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         serialize_query_result_as_csv(copy_csv_result.as_ref()),
@@ -313,7 +336,7 @@ fn render_query_result_actions(key: &SchemaKey, result: &QueryResult) -> impl In
                 .compact()
                 .icon(GIconName::File)
                 .label("Export CSV")
-                .tooltip("Export all result rows as CSV")
+                .tooltip(format!("Export {rows} as CSV"))
                 .on_click(move |_, _, cx| {
                     export_text(
                         serialize_query_result_as_csv(export_csv_result.as_ref()),
@@ -539,8 +562,12 @@ impl DatabasePanel {
         let Some(SchemaState::Loaded { tables, views }) = self.schemas.get(key) else {
             return Vec::new();
         };
-        // PostgreSQL names tables outside `public` as `schema.name`.
-        let qualified = self.sql_dialect(key.0) == SqlDialect::Postgres;
+        // PostgreSQL and SQL Server name tables outside their default schema as
+        // `schema.name`.
+        let qualified = matches!(
+            self.sql_dialect(key.0),
+            SqlDialect::Postgres | SqlDialect::TSql
+        );
         let entry = |name: &str, kind: &str, columns: &[database_backend::ColumnInfo]| {
             let (schema, name) = match name.split_once('.').filter(|_| qualified) {
                 Some((schema, name)) => (Some(schema.to_string()), name),
@@ -647,6 +674,13 @@ impl DatabasePanel {
             return;
         };
         self.run_workbench_sql(key, sql, cx);
+    }
+
+    pub(crate) fn db_type(&self, id: ConnectionId) -> DbType {
+        self.connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map_or(DbType::Postgres, |connection| connection.db_type)
     }
 
     fn sql_dialect(&self, id: ConnectionId) -> SqlDialect {
@@ -1058,6 +1092,7 @@ impl DatabasePanel {
         };
 
         let dialect = self.sql_dialect(id);
+        let db_type = self.db_type(id);
         let tree_element: gpui::AnyElement = match tree_state {
             Some(tree_state) => tree(&tree_state, move |ix, entry, is_selected, _window, cx| {
                 schema_tree_row(ix, entry, is_selected, &tables, &views, cx)
@@ -1079,7 +1114,7 @@ impl DatabasePanel {
                     menu.item(
                         PopupMenuItem::new(format!("SELECT * FROM {name}")).on_click(
                             move |_, window, cx| {
-                                let sql = format!("SELECT * FROM {name_select} LIMIT 100;");
+                                let sql = preview_sql(db_type, &name_select);
                                 panel_select.update(cx, |this, cx| {
                                     this.insert_workbench_sql(&key_select, sql, window, cx);
                                 });

@@ -18,7 +18,10 @@ use gpui_flow::{EdgeType, FlowEdge, FlowNode, HandleDef, HandlePosition, HandleT
 use super::{
     ir::{GraphRelationship, SchemaGraph, TableId},
     layout::{SchemaLayout, TableLayout},
+    sql_snippets::{SqlDialect, quote_identifier, quote_qualified_identifier},
+    workbench::preview_sql,
 };
+use database_backend::DbType;
 use workspace::{Item, Workspace};
 
 pub fn flow_graph(graph: &SchemaGraph, layout: &SchemaLayout) -> (Vec<FlowNode>, Vec<FlowEdge>) {
@@ -54,6 +57,8 @@ pub struct SchemaGraphView {
     /// menus call back into the panel.
     panel: WeakEntity<super::DatabasePanel>,
     connection_id: super::ConnectionId,
+    /// Decides how the context menus write their queries.
+    db_type: DbType,
 }
 
 impl SchemaGraphView {
@@ -62,9 +67,11 @@ impl SchemaGraphView {
         layout: &SchemaLayout,
         panel: WeakEntity<super::DatabasePanel>,
         connection_id: super::ConnectionId,
+        db_type: DbType,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (flow, controls, minimap) = Self::build_flow(graph, layout, &panel, connection_id, cx);
+        let (flow, controls, minimap) =
+            Self::build_flow(graph, layout, &panel, connection_id, db_type, cx);
         Self {
             flow,
             controls,
@@ -75,6 +82,7 @@ impl SchemaGraphView {
             ignored_cycle_relationships: layout.ignored_cycle_relationships.len(),
             panel,
             connection_id,
+            db_type,
         }
     }
 
@@ -83,10 +91,15 @@ impl SchemaGraphView {
         layout: &SchemaLayout,
         panel: &WeakEntity<super::DatabasePanel>,
         connection_id: super::ConnectionId,
+        db_type: DbType,
         cx: &mut Context<Self>,
-    ) -> (gpui::Entity<FlowGraph>, gpui::Entity<Controls>, gpui::Entity<Minimap>) {
+    ) -> (
+        gpui::Entity<FlowGraph>,
+        gpui::Entity<Controls>,
+        gpui::Entity<Minimap>,
+    ) {
         let (nodes, edges) = flow_graph(graph, layout);
-        let menu_items = Rc::new(table_menu_items_by_table(graph));
+        let menu_items = Rc::new(table_menu_items_by_table(graph, db_type));
         let state = cx.new(|_| FlowState::new(nodes, edges));
         let panel = panel.clone();
         let flow = cx.new(|cx| {
@@ -110,7 +123,8 @@ impl SchemaGraphView {
         cx: &mut Context<Self>,
     ) {
         let panel = self.panel.clone();
-        let (flow, controls, minimap) = Self::build_flow(graph, layout, &panel, self.connection_id, cx);
+        let (flow, controls, minimap) =
+            Self::build_flow(graph, layout, &panel, self.connection_id, self.db_type, cx);
         self.flow = flow;
         self.controls = controls;
         self.minimap = minimap;
@@ -483,7 +497,9 @@ impl super::DatabasePanel {
             let layout = SchemaLayout::compute(&graph, crate::layout::LayoutConfig::default());
             let panel = cx.entity().downgrade();
             let connection_id = key.0;
-            let view = cx.new(|cx| SchemaGraphView::new(&graph, &layout, panel, connection_id, cx));
+            let db_type = self.db_type(connection_id);
+            let view = cx
+                .new(|cx| SchemaGraphView::new(&graph, &layout, panel, connection_id, db_type, cx));
             self.schema_graphs.insert(key.clone(), view);
         }
         self.schema_graphs[key].clone()
@@ -518,11 +534,19 @@ fn open_schema_graph(
 /// built once per graph in `SchemaGraphView::new` and shared (via `Rc`) by
 /// every node's `render_table_card` call, so it's computed from
 /// `SchemaGraph`/`GraphRelationship` once rather than per-render.
-fn table_menu_items_by_table(graph: &SchemaGraph) -> HashMap<String, Vec<(String, String)>> {
+fn table_menu_items_by_table(
+    graph: &SchemaGraph,
+    db_type: DbType,
+) -> HashMap<String, Vec<(String, String)>> {
     graph
         .tables
         .keys()
-        .map(|table_id| (table_id.0.clone(), table_menu_items(table_id, graph)))
+        .map(|table_id| {
+            (
+                table_id.0.clone(),
+                table_menu_items(table_id, graph, db_type),
+            )
+        })
         .collect()
 }
 
@@ -532,16 +556,18 @@ fn table_menu_items_by_table(graph: &SchemaGraph) -> HashMap<String, Vec<(String
 /// alias to join validly — not worth it for a canned query). Each relies
 /// only on metadata already in `GraphTable`/`GraphRelationship`, so there's
 /// no extra round-trip to the database to build the menu.
-fn table_menu_items(table_id: &TableId, graph: &SchemaGraph) -> Vec<(String, String)> {
+fn table_menu_items(
+    table_id: &TableId,
+    graph: &SchemaGraph,
+    db_type: DbType,
+) -> Vec<(String, String)> {
     let Some(table) = graph.tables.get(table_id) else {
         return Vec::new();
     };
-    let name = &table.name;
+    let dialect = SqlDialect::from_db_type(db_type);
+    let name = quote_qualified_identifier(&table.name, dialect);
     let mut items = vec![
-        (
-            "Preview rows".to_string(),
-            format!("SELECT * FROM {name} LIMIT 100;"),
-        ),
+        ("Preview rows".to_string(), preview_sql(db_type, &name)),
         (
             "Row count".to_string(),
             format!("SELECT COUNT(*) FROM {name};"),
@@ -583,10 +609,12 @@ fn table_menu_items(table_id: &TableId, graph: &SchemaGraph) -> Vec<(String, Str
         let Some(related_table) = graph.tables.get(related_id) else {
             continue;
         };
-        let related_name = &related_table.name;
+        let related_name = quote_qualified_identifier(&related_table.name, dialect);
         let on_clause = pairs
             .iter()
             .map(|(this_col, related_col)| {
+                let this_col = quote_identifier(this_col, dialect);
+                let related_col = quote_identifier(related_col, dialect);
                 format!("{name}.{this_col} = {related_name}.{related_col}")
             })
             .collect::<Vec<_>>()
@@ -597,8 +625,14 @@ fn table_menu_items(table_id: &TableId, graph: &SchemaGraph) -> Vec<(String, Str
             .collect::<Vec<_>>()
             .join(", ");
         items.push((
-            format!("Preview joined with {related_name} (via {join_columns})"),
-            format!("SELECT * FROM {name} JOIN {related_name} ON {on_clause} LIMIT 100;"),
+            format!(
+                "Preview joined with {} (via {join_columns})",
+                related_table.name
+            ),
+            preview_sql(
+                db_type,
+                &format!("{name} JOIN {related_name} ON {on_clause}"),
+            ),
         ));
     }
     items
@@ -844,6 +878,36 @@ mod tests {
                 cardinality: Cardinality::OneToMany,
             }],
         }
+    }
+
+    #[test]
+    fn menu_queries_are_written_for_the_database() {
+        let mut graph = graph();
+        let users = TableId::new("users");
+        if let Some(table) = graph.tables.get_mut(&users) {
+            table.name = "sales.Order Details".into();
+        }
+
+        let queries = |db_type| {
+            table_menu_items(&users, &graph, db_type)
+                .into_iter()
+                .map(|(_, sql)| sql)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            queries(DbType::MsSql),
+            [
+                "SELECT TOP 100 * FROM sales.[Order Details];",
+                "SELECT COUNT(*) FROM sales.[Order Details];",
+                "SELECT TOP 100 * FROM sales.[Order Details] JOIN posts \
+                 ON sales.[Order Details].id = posts.user_id;",
+            ]
+        );
+        assert_eq!(
+            queries(DbType::Postgres)[0],
+            "SELECT * FROM sales.\"Order Details\" LIMIT 100;"
+        );
+        assert!(queries(DbType::Oracle)[0].ends_with("FETCH FIRST 100 ROWS ONLY;"));
     }
 
     #[test]

@@ -1528,13 +1528,7 @@ pub fn match_referenced_tables(
             .iter()
             .filter(|table| {
                 table.name.eq_ignore_ascii_case(&reference.name)
-                    && match reference.schema.as_deref() {
-                        Some(schema) => table
-                            .schema
-                            .as_deref()
-                            .is_some_and(|table_schema| table_schema.eq_ignore_ascii_case(schema)),
-                        None => true,
-                    }
+                    && in_schema(table, reference.schema.as_deref())
             })
             .collect();
         let table = match reference.schema {
@@ -1634,13 +1628,16 @@ fn schema_qualifier_with_quote(line_prefix: &str, open_quote: Option<char>) -> O
 }
 
 /// Whether `table` lives in `schema`; every table matches when no schema was typed.
+///
+/// Tables of a default schema (`dbo`, `public`) are loaded without one, so
+/// typing it finds them.
 fn in_schema(table: &TableRef, schema: Option<&str>) -> bool {
-    match schema {
-        Some(schema) => table
-            .schema
-            .as_deref()
-            .is_some_and(|table_schema| table_schema.eq_ignore_ascii_case(schema)),
-        None => true,
+    match (schema, table.schema.as_deref()) {
+        (Some(schema), Some(table_schema)) => table_schema.eq_ignore_ascii_case(schema),
+        (Some(schema), None) => {
+            schema.eq_ignore_ascii_case("dbo") || schema.eq_ignore_ascii_case("public")
+        }
+        (None, _) => true,
     }
 }
 
@@ -2009,6 +2006,34 @@ mod tests {
             quote_identifier("CreatedAt", SqlDialect::Generic),
             "CreatedAt"
         );
+    }
+
+    #[test]
+    fn a_typed_default_schema_finds_tables_loaded_without_one() {
+        let tables = [TableRef {
+            schema: None,
+            name: "orders".into(),
+            kind: "table".into(),
+            row_estimate: None,
+        }];
+        let candidates =
+            complete_with_dialect("SELECT * FROM dbo.ord", &tables, false, SqlDialect::TSql);
+        assert_eq!(candidates[0].insert_text, "orders");
+
+        for sql in [
+            "SELECT * FROM dbo.orders WHERE ",
+            "SELECT * FROM public.orders WHERE ",
+        ] {
+            let references = referenced_tables(sql, sql.len());
+            assert_eq!(
+                match_referenced_tables(&references, &tables).len(),
+                1,
+                "{sql}"
+            );
+        }
+        let other = "SELECT * FROM sales.orders WHERE ";
+        let references = referenced_tables(other, other.len());
+        assert!(match_referenced_tables(&references, &tables).is_empty());
     }
 
     fn table(schema: &str, name: &str, kind: &str) -> TableRef {

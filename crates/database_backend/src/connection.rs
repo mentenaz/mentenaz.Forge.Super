@@ -137,7 +137,8 @@ enum DbConn {
     MySql(mysql_async::Pool),
     /// Keeps what it was opened with: cancelling means opening it again.
     MsSql(
-        Arc<AsyncMutex<mssql::MsSqlClient>>,
+        // Empty after a cancel that could not connect again.
+        Arc<AsyncMutex<Option<mssql::MsSqlClient>>>,
         Arc<NetworkConnectParams>,
     ),
     Oracle(oracle::OracleClient),
@@ -252,7 +253,7 @@ impl ConnectionRegistry {
         let client = mssql::connect(params.clone()).await?;
         self.sessions.insert(
             (id, database.clone()),
-            DbConn::MsSql(Arc::new(AsyncMutex::new(client)), Arc::new(params)),
+            DbConn::MsSql(Arc::new(AsyncMutex::new(Some(client))), Arc::new(params)),
         );
         self.register_first_database_as_active(id, &database);
         Ok(())
@@ -413,9 +414,9 @@ impl ConnectionRegistry {
                 postgres::fetch_schema(&client).await
             }
             Some(DbConn::MySql(pool)) => mysql::fetch_schema(pool).await,
-            Some(DbConn::MsSql(client, _)) => {
-                let mut client = client.lock().await;
-                mssql::fetch_schema(&mut client).await
+            Some(DbConn::MsSql(client, params)) => {
+                let mut slot = client.lock().await;
+                mssql::fetch_schema(open_mssql(&mut slot, params).await?).await
             }
             Some(DbConn::Oracle(client)) => oracle::fetch_schema(client).await,
         }
@@ -456,6 +457,17 @@ impl ConnectionRegistry {
             .cloned()
             .map(Session)
     }
+}
+
+/// The SQL Server client in `slot`, connecting first if there is none.
+async fn open_mssql<'a>(
+    slot: &'a mut Option<mssql::MsSqlClient>,
+    params: &NetworkConnectParams,
+) -> Result<&'a mut mssql::MsSqlClient, DatabaseError> {
+    Ok(match slot {
+        Some(client) => client,
+        None => slot.insert(mssql::connect(params.clone()).await?),
+    })
 }
 
 /// How long a cancel request gets before it is sent again. The server ignores
@@ -544,9 +556,10 @@ impl Session {
                 .await
             }
             DbConn::MsSql(client, params) => {
-                let mut client = client.lock().await;
+                let mut slot = client.lock().await;
+                let client = open_mssql(&mut slot, params).await?;
                 let outcome = tokio::select! {
-                    outcome = mssql::execute_query(&mut client, sql) => Some(outcome),
+                    outcome = mssql::execute_query(client, sql) => Some(outcome),
                     () = cancel.cancelled() => None,
                 };
                 match outcome {
@@ -554,7 +567,11 @@ impl Session {
                     None => {
                         // tiberius cannot cancel. Closing the session makes
                         // the server abort the statement and roll it back.
-                        *client = mssql::connect(params.as_ref().clone()).await?;
+                        // If it cannot be opened again now, the next query does.
+                        *slot = None;
+                        if let Err(error) = open_mssql(&mut slot, params).await {
+                            log::warn!("{error}");
+                        }
                         Err(DatabaseError::Cancelled)
                     }
                 }
