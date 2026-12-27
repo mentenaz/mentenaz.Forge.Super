@@ -134,7 +134,14 @@ enum DbConn {
         ssl: bool,
         read_only: bool,
     },
-    MySql(mysql_async::Pool),
+    MySql {
+        pool: mysql_async::Pool,
+        /// The one session statements run in, so a transaction, `SET` or
+        /// temporary table lasts from one statement to the next. Empty until
+        /// the first statement, and after the connection is lost.
+        session: Arc<AsyncMutex<Option<mysql_async::Conn>>>,
+        read_only: bool,
+    },
     /// Keeps what it was opened with: cancelling means opening it again.
     MsSql(
         // Empty after a cancel that could not connect again.
@@ -234,9 +241,16 @@ impl ConnectionRegistry {
     ) -> Result<(), DatabaseError> {
         self.reject_if_database_already_connected(id, &params.database)?;
         let database = params.database.clone();
+        let read_only = params.read_only;
         let pool = mysql::connect(params).await?;
-        self.sessions
-            .insert((id, database.clone()), DbConn::MySql(pool));
+        self.sessions.insert(
+            (id, database.clone()),
+            DbConn::MySql {
+                pool,
+                session: Arc::default(),
+                read_only,
+            },
+        );
         self.register_first_database_as_active(id, &database);
         Ok(())
     }
@@ -413,7 +427,7 @@ impl ConnectionRegistry {
                 let client = client.lock().await;
                 postgres::fetch_schema(&client).await
             }
-            Some(DbConn::MySql(pool)) => mysql::fetch_schema(pool).await,
+            Some(DbConn::MySql { pool, .. }) => mysql::fetch_schema(pool).await,
             Some(DbConn::MsSql(client, params)) => {
                 let mut slot = client.lock().await;
                 mssql::fetch_schema(open_mssql(&mut slot, params).await?).await
@@ -536,11 +550,19 @@ impl Session {
                 }
                 outcome
             }
-            DbConn::MySql(pool) => {
+            DbConn::MySql {
+                pool,
+                session,
+                read_only,
+            } => {
                 let sql_error = |e: mysql_async::Error| DatabaseError::Query(e.to_string());
-                let mut conn = pool.get_conn().await.map_err(sql_error)?;
+                let mut slot = session.lock().await;
+                let mut conn = match slot.take() {
+                    Some(conn) => conn,
+                    None => pool.get_conn().await.map_err(sql_error)?,
+                };
                 let thread = conn.id();
-                run_cancellable(
+                let outcome = run_cancellable(
                     mysql::execute_query(&mut conn, sql),
                     cancel,
                     || async move {
@@ -553,7 +575,23 @@ impl Session {
                         }
                     },
                 )
-                .await
+                .await;
+                // A lost session is not replaced until the next statement, so
+                // nothing meant for a transaction runs outside it unnoticed.
+                if let Err(error) = &outcome
+                    && conn.ping().await.is_err()
+                {
+                    return Err(DatabaseError::Connection(format!(
+                        "the connection was lost, and any open transaction was rolled back. \
+                         Run it again to use a new session.\n{error}"
+                    )));
+                }
+                // A read-only session goes back to the pool, which resets it,
+                // so SQL cannot switch writing on for what runs next.
+                if !*read_only {
+                    *slot = Some(conn);
+                }
+                outcome
             }
             DbConn::MsSql(client, params) => {
                 let mut slot = client.lock().await;
@@ -696,6 +734,90 @@ mod cancel_tests {
                 .unwrap_err();
             // The failed statement leaves the session usable.
             assert_eq!(run("SELECT 1").await.unwrap().rows.len(), 1);
+        });
+    }
+
+    async fn mysql_registry(read_only: bool) -> (ConnectionRegistry, ConnectionId, String) {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let params = NetworkConnectParams {
+            host: "localhost".into(),
+            port: var("MYSQL_TEST_PORT").parse().unwrap_or(3306),
+            database: var("MYSQL_TEST_DATABASE"),
+            username: var("MYSQL_TEST_USER"),
+            password: var("MYSQL_TEST_PASSWORD"),
+            ssl: false,
+            read_only,
+            trust_server_certificate: false,
+        };
+        let database = params.database.clone();
+        let mut registry = ConnectionRegistry::new();
+        let id = ConnectionId(1);
+        registry.connect_mysql(id, params).await.unwrap();
+        (registry, id, database)
+    }
+
+    /// Needs a MySQL or MariaDB server on localhost; set `MYSQL_TEST_USER`,
+    /// `MYSQL_TEST_PASSWORD`, `MYSQL_TEST_DATABASE` and `MYSQL_TEST_PORT`.
+    #[test]
+    #[ignore]
+    fn mysql_statements_share_one_session() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (registry, id, database) = mysql_registry(false).await;
+            let session = registry.session(id, &database).unwrap();
+            let run = async |sql: &str| session.execute(sql, &CancellationToken::new()).await;
+
+            // A temporary table is gone with its session, so nothing is left.
+            run("CREATE TEMPORARY TABLE forge_tx_probe (id INT) ENGINE = InnoDB")
+                .await
+                .unwrap();
+            run("INSERT INTO forge_tx_probe VALUES (1), (2), (3)")
+                .await
+                .unwrap();
+            run("START TRANSACTION").await.unwrap();
+            run("DELETE FROM forge_tx_probe").await.unwrap();
+            run("ROLLBACK").await.unwrap();
+            let count = run("SELECT COUNT(*) FROM forge_tx_probe").await.unwrap();
+            assert_eq!(count.rows[0][0].as_deref(), Some("3"));
+
+            // A failed statement keeps the session.
+            run("SELECT * FROM forge_no_such_table").await.unwrap_err();
+            run("SELECT * FROM forge_tx_probe").await.unwrap();
+
+            let own = run("SELECT CONNECTION_ID()").await.unwrap().rows[0][0]
+                .clone()
+                .unwrap();
+            let (other, other_id, other_database) = mysql_registry(false).await;
+            other
+                .execute_query_database(other_id, &other_database, &format!("KILL {own}"))
+                .await
+                .unwrap();
+            let lost = run("SELECT 1").await.unwrap_err().to_string();
+            assert!(lost.contains("connection was lost"), "{lost}");
+            assert_eq!(run("SELECT 1").await.unwrap().rows.len(), 1);
+        });
+    }
+
+    /// Needs the same server as the test above.
+    #[test]
+    #[ignore]
+    fn a_read_only_mysql_session_stays_read_only() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (registry, id, database) = mysql_registry(true).await;
+            let session = registry.session(id, &database).unwrap();
+            let run = async |sql: &str| session.execute(sql, &CancellationToken::new()).await;
+
+            run("SET SESSION TRANSACTION READ WRITE").await.unwrap();
+            run("CREATE TABLE forge_read_only_probe (a INT)")
+                .await
+                .unwrap_err();
         });
     }
 
