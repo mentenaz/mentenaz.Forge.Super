@@ -50,7 +50,7 @@ use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider}
 use crate::sql_format::format_sql;
 use crate::sql_guard::{self, Dialect};
 use crate::sql_highlight::SqlHighlighter;
-use crate::sql_snippets::{SqlDialect, quote_qualified_identifier};
+use crate::sql_snippets::SqlDialect;
 use crate::sql_statements::{script_statements, statement_at};
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
@@ -224,6 +224,123 @@ fn export_text(content: String, suggested_name: &str, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Words that cannot stand as a bare name in at least one of the databases.
+const RESERVED_WORDS: &[&str] = &[
+    "all",
+    "and",
+    "any",
+    "as",
+    "asc",
+    "between",
+    "by",
+    "case",
+    "check",
+    "column",
+    "comment",
+    "create",
+    "cross",
+    "database",
+    "date",
+    "default",
+    "delete",
+    "desc",
+    "distinct",
+    "drop",
+    "else",
+    "end",
+    "exists",
+    "for",
+    "from",
+    "full",
+    "function",
+    "grant",
+    "group",
+    "having",
+    "in",
+    "index",
+    "inner",
+    "insert",
+    "into",
+    "is",
+    "join",
+    "key",
+    "left",
+    "level",
+    "like",
+    "limit",
+    "not",
+    "null",
+    "offset",
+    "on",
+    "option",
+    "or",
+    "order",
+    "outer",
+    "primary",
+    "procedure",
+    "references",
+    "right",
+    "row",
+    "rows",
+    "schema",
+    "select",
+    "set",
+    "size",
+    "table",
+    "then",
+    "to",
+    "trigger",
+    "union",
+    "update",
+    "user",
+    "using",
+    "values",
+    "view",
+    "when",
+    "where",
+    "with",
+];
+
+/// One name as a menu query writes it: quoted when `db_type` would not read it
+/// as it is stored.
+pub(crate) fn sql_name(db_type: DbType, name: &str) -> String {
+    let plain_character = |character: char| match db_type {
+        // Unquoted names are folded to lower case by one and upper by the other.
+        DbType::Postgres => character.is_ascii_lowercase(),
+        DbType::Oracle => character.is_ascii_uppercase(),
+        DbType::MySql | DbType::MsSql | DbType::Sqlite => character.is_ascii_alphabetic(),
+    };
+    let plain = name.chars().enumerate().all(|(index, character)| {
+        plain_character(character) || character == '_' || (index > 0 && character.is_ascii_digit())
+    }) && !name.is_empty()
+        && !RESERVED_WORDS
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(name));
+    if plain {
+        return name.to_string();
+    }
+    match db_type {
+        DbType::MsSql => format!("[{}]", name.replace(']', "]]")),
+        DbType::MySql => format!("`{}`", name.replace('`', "``")),
+        DbType::Postgres | DbType::Oracle | DbType::Sqlite => {
+            format!("\"{}\"", name.replace('"', "\"\""))
+        }
+    }
+}
+
+/// A table's name as the panel lists it, ready for a menu query. PostgreSQL and
+/// SQL Server list `schema.name`; in the others a dot is part of the name.
+pub(crate) fn sql_table_name(db_type: DbType, name: &str) -> String {
+    match db_type {
+        DbType::Postgres | DbType::MsSql => name
+            .split('.')
+            .map(|part| sql_name(db_type, part))
+            .collect::<Vec<_>>()
+            .join("."),
+        DbType::MySql | DbType::Oracle | DbType::Sqlite => sql_name(db_type, name),
+    }
 }
 
 /// The query showing the first rows of `from` (a table, or a join), in the
@@ -1091,7 +1208,6 @@ impl DatabasePanel {
             _ => Default::default(),
         };
 
-        let dialect = self.sql_dialect(id);
         let db_type = self.db_type(id);
         let tree_element: gpui::AnyElement = match tree_state {
             Some(tree_state) => tree(&tree_state, move |ix, entry, is_selected, _window, cx| {
@@ -1104,7 +1220,7 @@ impl DatabasePanel {
                     let Some(name) = tree_row_object_name(entry.item().id.as_str()) else {
                         return menu;
                     };
-                    let name = quote_qualified_identifier(name, dialect);
+                    let name = sql_table_name(db_type, name);
                     let panel_select = panel.clone();
                     let panel_where = panel.clone();
                     let name_select = name.clone();

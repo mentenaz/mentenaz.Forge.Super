@@ -145,6 +145,7 @@ impl DatabasePanel {
                                     Button::new(("open-schema-graph", id.0))
                                         .outline()
                                         .disabled(busy)
+                                        .icon(Icon::empty().path("icons/network.svg"))
                                         .label("Schema Graph")
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, window, cx| {
@@ -158,6 +159,7 @@ impl DatabasePanel {
                                     Button::new(("refresh-schema", id.0))
                                         .outline()
                                         .disabled(busy)
+                                        .icon(Icon::empty().path("icons/rotate_cw.svg"))
                                         .label("Refresh")
                                         .on_click(cx.listener(
                                             move |this, _: &ClickEvent, _, cx| {
@@ -170,6 +172,7 @@ impl DatabasePanel {
                                 Button::new(("disconnect", id.0))
                                     .outline()
                                     .disabled(busy)
+                                    .icon(Icon::empty().path("icons/disconnected.svg"))
                                     .label("Disconnect")
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.disconnect(id, cx);
@@ -178,11 +181,24 @@ impl DatabasePanel {
                                 Button::new(("connect", id.0))
                                     .primary()
                                     .disabled(busy)
+                                    .icon(Icon::empty().path("icons/power.svg"))
                                     .label("Connect")
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.connect(id, cx);
                                     }))
                             })
+                            .child(
+                                Button::new(("edit", id.0))
+                                    .outline()
+                                    .disabled(busy)
+                                    .icon(Icon::empty().path("icons/pencil.svg"))
+                                    .label("Edit")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.start_edit_connection(id, window, cx);
+                                        },
+                                    )),
+                            )
                             .child(
                                 Button::new(("delete", id.0))
                                     .outline()
@@ -297,12 +313,7 @@ impl DatabasePanel {
                         .items_center()
                         .gap_1()
                         .when(!connected, |row| {
-                            row.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child("not connected"),
-                            )
+                            row.child(div().text_xs().text_color(muted).child("not connected"))
                         })
                         .child(
                             div()
@@ -315,9 +326,7 @@ impl DatabasePanel {
                                 // it's sitting inside of (Tab's own `on_click` wraps
                                 // this suffix too) — stop it at mouse-down, before
                                 // the tab's click handler ever sees it.
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click({
                                     let name = name.clone();
                                     cx.listener(move |this, _: &ClickEvent, _, cx| {

@@ -23,6 +23,8 @@ pub enum SqlDialect {
     Postgres,
     /// Microsoft SQL Server identifiers use bracket quoting when necessary.
     TSql,
+    /// Oracle: names are inserted as they are; it has its own row limit.
+    Oracle,
     /// Any other engine: names are inserted as they are, without quoting.
     Generic,
 }
@@ -33,6 +35,7 @@ impl SqlDialect {
         match db_type {
             database_backend::DbType::Postgres => Self::Postgres,
             database_backend::DbType::MsSql => Self::TSql,
+            database_backend::DbType::Oracle => Self::Oracle,
             _ => Self::Generic,
         }
     }
@@ -93,7 +96,7 @@ fn quote_bracket(ident: &str) -> String {
 /// ASCII word identifiers unquoted and brackets everything else.
 pub fn quote_identifier(ident: &str, dialect: SqlDialect) -> String {
     match dialect {
-        SqlDialect::Generic => ident.to_string(),
+        SqlDialect::Oracle | SqlDialect::Generic => ident.to_string(),
         SqlDialect::Postgres => {
             if is_simple_postgres_identifier(ident) {
                 ident.to_string()
@@ -109,15 +112,6 @@ pub fn quote_identifier(ident: &str, dialect: SqlDialect) -> String {
             }
         }
     }
-}
-
-/// Quotes each dot-separated part of a qualified identifier for `dialect`.
-pub fn quote_qualified_identifier(qualified: &str, dialect: SqlDialect) -> String {
-    qualified
-        .split('.')
-        .map(|part| quote_identifier(part, dialect))
-        .collect::<Vec<_>>()
-        .join(".")
 }
 
 /// A DataGrip-style template: a short trigger word, its expansion body and a
@@ -896,8 +890,14 @@ fn sorted(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
 }
 
 /// Builds the candidate for one snippet, indenting continuation lines by `indent`.
-fn snippet_candidate(snippet: &Snippet, indent: &str) -> Candidate {
-    let expansion = expand(snippet.body, indent);
+fn snippet_candidate(snippet: &Snippet, indent: &str, dialect: SqlDialect) -> Candidate {
+    // Not every database has `LIMIT`.
+    let body = match (snippet.trigger, dialect) {
+        ("sel1", SqlDialect::TSql) => "SELECT TOP 100 * FROM $0",
+        ("sel1", SqlDialect::Oracle) => "SELECT * FROM $0 FETCH FIRST 100 ROWS ONLY",
+        _ => snippet.body,
+    };
+    let expansion = expand(body, indent);
     let first_line = expansion.text.lines().next().unwrap_or_default().trim_end();
 
     Candidate {
@@ -994,12 +994,16 @@ fn table_candidate(
     }
 }
 
-fn snippet_candidates(indent: &str, matching: impl Fn(&Snippet) -> bool) -> Vec<Candidate> {
+fn snippet_candidates(
+    indent: &str,
+    dialect: SqlDialect,
+    matching: impl Fn(&Snippet) -> bool,
+) -> Vec<Candidate> {
     sorted(
         SNIPPETS
             .iter()
             .filter(|snippet| matching(snippet))
-            .map(|snippet| snippet_candidate(snippet, indent))
+            .map(|snippet| snippet_candidate(snippet, indent, dialect))
             .collect(),
     )
 }
@@ -1870,7 +1874,7 @@ pub fn completion_candidates(
             candidates.extend(column_candidates(columns, "", false, dialect, open_quote));
         }
         if open_quote.is_none() {
-            candidates.extend(snippet_candidates(&indent, |_| true));
+            candidates.extend(snippet_candidates(&indent, dialect, |_| true));
         }
         candidates.extend(table_candidates(
             tables,
@@ -1889,14 +1893,14 @@ pub fn completion_candidates(
     let exact = if open_quote.is_some() {
         Vec::new()
     } else {
-        snippet_candidates(&indent, |snippet| {
+        snippet_candidates(&indent, dialect, |snippet| {
             snippet.trigger.eq_ignore_ascii_case(&prefix)
         })
     };
     let snippet_prefixes = if open_quote.is_some() {
         Vec::new()
     } else {
-        snippet_candidates(&indent, |snippet| {
+        snippet_candidates(&indent, dialect, |snippet| {
             let trigger = snippet.trigger.to_ascii_lowercase();
             trigger.starts_with(&prefix) && trigger != prefix
         })
@@ -2006,6 +2010,21 @@ mod tests {
             quote_identifier("CreatedAt", SqlDialect::Generic),
             "CreatedAt"
         );
+    }
+
+    #[test]
+    fn sel1_limits_rows_in_each_databases_words() {
+        for (dialect, text) in [
+            (SqlDialect::TSql, "SELECT TOP 100 * FROM "),
+            (
+                SqlDialect::Oracle,
+                "SELECT * FROM  FETCH FIRST 100 ROWS ONLY",
+            ),
+            (SqlDialect::Postgres, "SELECT * FROM  LIMIT 100"),
+        ] {
+            let candidates = complete_with_dialect("sel1", &[], false, dialect);
+            assert_eq!(candidates[0].insert_text, text, "{dialect:?}");
+        }
     }
 
     #[test]
@@ -2338,7 +2357,8 @@ mod tests {
 
     #[test]
     fn snippet_details_show_the_first_line_and_the_description() {
-        let candidate = snippet_candidate(find("selw").expect("selw exists"), "");
+        let candidate =
+            snippet_candidate(find("selw").expect("selw exists"), "", SqlDialect::Postgres);
         assert_eq!(candidate.label, "selw");
         assert_eq!(candidate.detail, "SELECT * FROM  WHERE · Select with WHERE");
         assert_eq!(candidate.insert_text, "SELECT * FROM  WHERE ");
@@ -3112,10 +3132,6 @@ mod tests {
         assert_eq!(quote_identifier("public", SqlDialect::Postgres), "public");
         assert_eq!(quote_identifier("_id", SqlDialect::Postgres), "_id");
         assert_eq!(quote_identifier("a\"b", SqlDialect::Postgres), "\"a\"\"b\"");
-        assert_eq!(
-            quote_qualified_identifier("public.users", SqlDialect::Postgres),
-            "public.users"
-        );
 
         assert_eq!(
             quote_identifier("OBOP_ORDER", SqlDialect::TSql),
@@ -3128,10 +3144,6 @@ mod tests {
             "[Order Details]"
         );
         assert_eq!(quote_identifier("we]ird", SqlDialect::TSql), "[we]]ird]");
-        assert_eq!(
-            quote_qualified_identifier("dbo.OBOP_ORDER", SqlDialect::TSql),
-            "dbo.OBOP_ORDER"
-        );
     }
 
     #[test]

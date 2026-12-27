@@ -18,8 +18,7 @@ use gpui_flow::{EdgeType, FlowEdge, FlowNode, HandleDef, HandlePosition, HandleT
 use super::{
     ir::{GraphRelationship, SchemaGraph, TableId},
     layout::{SchemaLayout, TableLayout},
-    sql_snippets::{SqlDialect, quote_identifier, quote_qualified_identifier},
-    workbench::preview_sql,
+    workbench::{preview_sql, sql_name, sql_table_name},
 };
 use database_backend::DbType;
 use workspace::{Item, Workspace};
@@ -564,8 +563,7 @@ fn table_menu_items(
     let Some(table) = graph.tables.get(table_id) else {
         return Vec::new();
     };
-    let dialect = SqlDialect::from_db_type(db_type);
-    let name = quote_qualified_identifier(&table.name, dialect);
+    let name = sql_table_name(db_type, &table.name);
     let mut items = vec![
         ("Preview rows".to_string(), preview_sql(db_type, &name)),
         (
@@ -609,12 +607,12 @@ fn table_menu_items(
         let Some(related_table) = graph.tables.get(related_id) else {
             continue;
         };
-        let related_name = quote_qualified_identifier(&related_table.name, dialect);
+        let related_name = sql_table_name(db_type, &related_table.name);
         let on_clause = pairs
             .iter()
             .map(|(this_col, related_col)| {
-                let this_col = quote_identifier(this_col, dialect);
-                let related_col = quote_identifier(related_col, dialect);
+                let this_col = sql_name(db_type, this_col);
+                let related_col = sql_name(db_type, related_col);
                 format!("{name}.{this_col} = {related_name}.{related_col}")
             })
             .collect::<Vec<_>>()
@@ -908,6 +906,24 @@ mod tests {
             "SELECT * FROM sales.\"Order Details\" LIMIT 100;"
         );
         assert!(queries(DbType::Oracle)[0].ends_with("FETCH FIRST 100 ROWS ONLY;"));
+    }
+
+    #[test]
+    fn menu_queries_quote_names_each_database_would_misread() {
+        assert_eq!(
+            sql_table_name(DbType::MySql, "order items"),
+            "`order items`"
+        );
+        assert_eq!(sql_table_name(DbType::MySql, "Books"), "Books");
+        assert_eq!(sql_table_name(DbType::Sqlite, "order"), "\"order\"");
+        assert_eq!(sql_table_name(DbType::Sqlite, "v1.log"), "\"v1.log\"");
+        assert_eq!(sql_table_name(DbType::Oracle, "BOOKS"), "BOOKS");
+        assert_eq!(sql_table_name(DbType::Oracle, "Books"), "\"Books\"");
+        assert_eq!(
+            sql_table_name(DbType::Postgres, "sales.user"),
+            "sales.\"user\""
+        );
+        assert_eq!(sql_table_name(DbType::MsSql, "a]b"), "[a]]b]");
     }
 
     #[test]

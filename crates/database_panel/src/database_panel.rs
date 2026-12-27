@@ -300,6 +300,53 @@ fn schema_tree_items(tables: &[TableInfo], views: &[ViewInfo], needle: &str) -> 
 
 /// The default port to pre-fill when a network type is first selected in the
 /// "Add Connection" form. Meaningless for SQLite (never read for it).
+/// What saving an edited connection does to what is already open.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EditEffect {
+    /// Another server, file or login: what was loaded from the old one no
+    /// longer describes this connection.
+    new_server: bool,
+    /// The open sessions were made with the old details.
+    new_session: bool,
+    /// The saved password was entered for another host or user, and must not
+    /// be sent to the new one.
+    needs_password: bool,
+}
+
+fn edit_effect(old: &ConnectionConfig, new: &ConnectionConfig, new_password: bool) -> EditEffect {
+    let new_login = old.host != new.host || old.port != new.port || old.username != new.username;
+    // An Oracle service is the database itself; the others pick theirs later.
+    let new_server = new_login
+        || old.sqlite_path != new.sqlite_path
+        || (new.db_type == DbType::Oracle && old.database != new.database);
+    EditEffect {
+        new_server,
+        new_session: new_server
+            || new_password
+            || old.ssl != new.ssl
+            || old.read_only != new.read_only
+            || old.trust_server_certificate != new.trust_server_certificate,
+        needs_password: new_login && new.db_type != DbType::Sqlite && !new_password,
+    }
+}
+
+/// Where `gone` kept its password, when no connection in `remaining` reads it
+/// from there too.
+fn unused_credential(gone: &ConnectionConfig, remaining: &[ConnectionConfig]) -> Option<String> {
+    let location = |connection: &ConnectionConfig| {
+        Some(credential_url(
+            connection.db_type,
+            connection.host.as_deref()?,
+            connection.port?,
+        ))
+    };
+    let url = location(gone)?;
+    (!remaining
+        .iter()
+        .any(|connection| location(connection).as_ref() == Some(&url)))
+    .then_some(url)
+}
+
 fn default_port(db_type: DbType) -> u16 {
     match db_type {
         DbType::Sqlite => 0,
@@ -488,6 +535,8 @@ pub struct DatabasePanel {
     /// Set by `add_connection` when it bails out on a missing required
     /// field, cleared on the next submit attempt or when the form reopens.
     add_connection_error: Option<String>,
+    /// The saved connection the form is changing, instead of adding one.
+    editing_connection: Option<ConnectionId>,
     next_connection_id: u64,
     next_database_id: u64,
     /// The connection currently showing the "Create database" / "Register
@@ -667,6 +716,7 @@ impl DatabasePanel {
                 new_connection_trust_certificate: false,
                 new_connection_password,
                 add_connection_error: None,
+                editing_connection: None,
                 next_connection_id,
                 next_database_id: 1,
                 creating_database_for: None,
@@ -1372,7 +1422,7 @@ impl DatabasePanel {
     /// Builds the new connection from the "Add Connection" form fields,
     /// saves it, clears the form, and kicks off a connect attempt. For
     /// network types with a password typed in, the password is written to
-    /// the credential store before connecting (`save_password_and_connect`);
+    /// the credential store before connecting (`save_password`);
     /// with the field left empty, `connect` falls straight through to its
     /// "no saved password" error, same as reconnecting a saved connection
     /// with none stored.
@@ -1382,6 +1432,41 @@ impl DatabasePanel {
         }
         self.add_connection_error = None;
 
+        let config = match self.connection_from_form(ConnectionId(self.next_connection_id), cx) {
+            Ok(config) => config,
+            Err(message) => {
+                self.add_connection_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        let db_type = config.db_type;
+        let id = config.id;
+
+        self.next_connection_id += 1;
+        self.connections.push(config.clone());
+        self.active_connection = Some(id);
+        self.active_connection_by_type.insert(db_type, id);
+        self.persist_connections(cx);
+
+        let password = self.new_connection_password.read(cx).value().to_string();
+        self.clear_connection_form(window, cx);
+
+        match db_type {
+            DbType::Sqlite => self.connect(id, cx),
+            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle
+                if !password.is_empty() =>
+            {
+                self.save_password(config, password, true, cx);
+            }
+            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle => {
+                self.connect(id, cx)
+            }
+        }
+    }
+
+    /// The connection the form describes, or what is missing from it.
+    fn connection_from_form(&self, id: ConnectionId, cx: &App) -> Result<ConnectionConfig, String> {
         let value =
             |state: &Entity<InputState>, cx: &App| state.read(cx).value().trim().to_string();
         let title = value(&self.new_connection_title, cx);
@@ -1390,7 +1475,6 @@ impl DatabasePanel {
         let port = value(&self.new_connection_port, cx);
         let service = value(&self.new_connection_service, cx);
         let db_type = self.active_type;
-        let id = ConnectionId(self.next_connection_id);
 
         let mut missing = Vec::new();
         if title.is_empty() {
@@ -1411,12 +1495,10 @@ impl DatabasePanel {
             missing.push("Service Name");
         }
         if !missing.is_empty() {
-            self.add_connection_error = Some(format!("{} required.", missing.join(", ")));
-            cx.notify();
-            return;
+            return Err(format!("{} required.", missing.join(", ")));
         }
 
-        let config = match db_type {
+        Ok(match db_type {
             DbType::Sqlite => {
                 let path = self.new_connection_path.trim().to_string();
                 ConnectionConfig {
@@ -1458,15 +1540,10 @@ impl DatabasePanel {
                     databases: Vec::new(),
                 }
             }
-        };
+        })
+    }
 
-        self.next_connection_id += 1;
-        self.connections.push(config.clone());
-        self.active_connection = Some(id);
-        self.active_connection_by_type.insert(db_type, id);
-        self.persist_connections(cx);
-
-        let password = self.new_connection_password.read(cx).value().to_string();
+    fn clear_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.new_connection_path.clear();
         self.new_connection_ssl = false;
         self.new_connection_read_only = false;
@@ -1483,29 +1560,147 @@ impl DatabasePanel {
             state.update(cx, |state, cx| state.set_value("", window, cx));
         }
         cx.notify();
+    }
 
-        match db_type {
-            DbType::Sqlite => self.connect(id, cx),
-            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle
-                if !password.is_empty() =>
-            {
-                self.save_password_and_connect(config, password, cx);
-            }
-            DbType::Postgres | DbType::MySql | DbType::MsSql | DbType::Oracle => {
-                self.connect(id, cx)
-            }
+    /// Shows the form filled with a saved connection's details. The password
+    /// is left empty, which keeps the saved one.
+    fn start_edit_connection(
+        &mut self,
+        id: ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.registry_busy {
+            return;
+        }
+        let Some(connection) = self.connections.iter().find(|c| c.id == id).cloned() else {
+            return;
+        };
+        self.clear_connection_form(window, cx);
+        self.add_connection_error = None;
+        self.editing_connection = Some(id);
+        self.new_connection_path = connection.sqlite_path.unwrap_or_default();
+        self.new_connection_ssl = connection.ssl;
+        self.new_connection_read_only = connection.read_only;
+        self.new_connection_production = connection.production;
+        self.new_connection_trust_certificate = connection.trust_server_certificate;
+        let service = (connection.db_type == DbType::Oracle)
+            .then_some(connection.database)
+            .flatten();
+        for (state, value) in [
+            (&self.new_connection_title, Some(connection.title)),
+            (&self.new_connection_host, connection.host),
+            (
+                &self.new_connection_port,
+                connection.port.map(|port| port.to_string()),
+            ),
+            (&self.new_connection_username, connection.username),
+            (&self.new_connection_service, service),
+        ] {
+            let value = value.unwrap_or_default();
+            state.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Leaves the edit form, if it is showing, without saving.
+    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_connection.take().is_some() {
+            self.add_connection_error = None;
+            self.clear_connection_form(window, cx);
         }
     }
 
+    fn save_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.registry_busy {
+            return;
+        }
+        let Some(id) = self.editing_connection else {
+            return;
+        };
+        let Some(old) = self.connections.iter().find(|c| c.id == id).cloned() else {
+            self.stop_editing(window, cx);
+            return;
+        };
+        let password = self.new_connection_password.read(cx).value().to_string();
+        let mut config = match self.connection_from_form(id, cx) {
+            Ok(config) => config,
+            Err(message) => {
+                self.add_connection_error = Some(message);
+                cx.notify();
+                return;
+            }
+        };
+        let effect = edit_effect(&old, &config, !password.is_empty());
+        if effect.needs_password {
+            self.add_connection_error =
+                Some("Enter the password again: the host, port or username changed.".into());
+            cx.notify();
+            return;
+        }
+        if !effect.new_server {
+            if config.db_type != DbType::Oracle {
+                config.database = old.database.clone();
+            }
+            config.databases = old.databases.clone();
+        }
+
+        let reconnect = effect.new_session
+            && (self.registry.is_connected(id)
+                || matches!(self.statuses.get(&id), Some(ConnectionStatus::Error(_))));
+        if effect.new_session {
+            if self.registry.is_connected(id) {
+                self.disconnect(id, cx);
+            }
+            self.statuses.insert(id, ConnectionStatus::Disconnected);
+        }
+        if effect.new_server {
+            self.parked_databases.remove(&id);
+            self.schemas.retain(|key, _| key.0 != id);
+            self.tree_states.retain(|key, _| key.0 != id);
+            self.workbench_tree_states.retain(|key, _| key.0 != id);
+            self.persist_schema_cache(cx);
+            self.refresh_live_keys(cx);
+        }
+
+        if let Some(connection) = self.connections.iter_mut().find(|c| c.id == id) {
+            *connection = config.clone();
+        }
+        self.persist_connections(cx);
+        self.stop_editing(window, cx);
+        self.forget_password(&old, cx);
+
+        if !password.is_empty() && config.db_type != DbType::Sqlite {
+            self.save_password(config, password, reconnect, cx);
+        } else if reconnect {
+            self.connect(id, cx);
+        }
+    }
+
+    /// Removes the password `gone` used, once no saved connection needs it.
+    fn forget_password(&self, gone: &ConnectionConfig, cx: &mut Context<Self>) {
+        let Some(url) = unused_credential(gone, &self.connections) else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            let credentials_provider = cx.update(|cx| zed_credentials_provider::global(cx));
+            if let Err(error) = credentials_provider.delete_credentials(&url, cx).await {
+                log::warn!("database_panel: failed to remove a saved password: {error}");
+            }
+        })
+        .detach();
+    }
+
     /// Writes `password` to the credential store keyed by this connection's
-    /// `credential_url`, then connects — matching the plan's "write
+    /// `credential_url`, then connects if asked — matching the plan's "write
     /// immediately, connect reads from the store" flow so reconnecting later
     /// (no local form state to read from) works identically to this first
     /// connect.
-    fn save_password_and_connect(
+    fn save_password(
         &mut self,
         connection: ConnectionConfig,
         password: String,
+        then_connect: bool,
         cx: &mut Context<Self>,
     ) {
         let id = connection.id;
@@ -1523,7 +1718,11 @@ impl DatabasePanel {
                 .await;
 
             this.update(cx, |this, cx| match result {
-                Ok(()) => this.connect(id, cx),
+                Ok(()) => {
+                    if then_connect {
+                        this.connect(id, cx);
+                    }
+                }
                 Err(err) => {
                     this.statuses.insert(
                         id,
@@ -2212,7 +2411,11 @@ impl DatabasePanel {
                 this.cancel_queries(id, None);
                 this.registry.disconnect(id).ok();
                 this.statuses.remove(&id);
+                let deleted = this.connections.iter().find(|c| c.id == id).cloned();
                 this.connections.retain(|connection| connection.id != id);
+                if let Some(deleted) = deleted {
+                    this.forget_password(&deleted, cx);
+                }
                 this.parked_databases.remove(&id);
                 this.refresh_live_keys(cx);
                 // A connection can have several `(id, database)` schema/tree-state
@@ -2239,10 +2442,11 @@ impl DatabasePanel {
     /// [MSSQL]`): switches `active_type`, which filters the connection tab
     /// strip below it, and restores that type's last-selected
     /// server/database (or the Add Connection form if it has none yet).
-    fn select_type_tab(&mut self, db_type: DbType, cx: &mut Context<Self>) {
+    fn select_type_tab(&mut self, db_type: DbType, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_type == db_type {
             return;
         }
+        self.stop_editing(window, cx);
         self.active_type = db_type;
         self.add_connection_error = None;
         self.sync_active_connection_for_type();
@@ -2280,8 +2484,10 @@ impl DatabasePanel {
         &mut self,
         filtered_ids: &[ConnectionId],
         ix: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.stop_editing(window, cx);
         match filtered_ids.get(ix) {
             Some(&id) => {
                 self.active_connection = Some(id);
@@ -2354,6 +2560,12 @@ impl DatabasePanel {
         let safety_entity = entity.clone();
         let browse_entity = entity.clone();
         let connect_entity = entity.clone();
+        let editing = self.editing_connection.is_some();
+        let password_label = if editing {
+            "Password (empty keeps the saved one)"
+        } else {
+            "Password"
+        };
 
         let text_field = move |label: &'static str, state: &Entity<InputState>| {
             field()
@@ -2377,7 +2589,7 @@ impl DatabasePanel {
                     };
                     form.child(text_field("Username", &username))
                         .child(
-                            field().label("Password").child(
+                            field().label(password_label).child(
                                 Input::new(&password)
                                     .mask_toggle()
                                     .border_1()
@@ -2400,22 +2612,26 @@ impl DatabasePanel {
                 let entity = safety_entity.clone();
                 field()
                     .label(label)
-                    .child(Switch::new(id).checked(checked).on_click(move |checked, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            match option {
-                                ConnectionOption::ReadOnly => {
-                                    this.new_connection_read_only = *checked
-                                }
-                                ConnectionOption::Production => {
-                                    this.new_connection_production = *checked
-                                }
-                                ConnectionOption::TrustCertificate => {
-                                    this.new_connection_trust_certificate = *checked
-                                }
-                            }
-                            cx.notify();
-                        });
-                    }))
+                    .child(
+                        Switch::new(id)
+                            .checked(checked)
+                            .on_click(move |checked, _, cx| {
+                                entity.update(cx, |this, cx| {
+                                    match option {
+                                        ConnectionOption::ReadOnly => {
+                                            this.new_connection_read_only = *checked
+                                        }
+                                        ConnectionOption::Production => {
+                                            this.new_connection_production = *checked
+                                        }
+                                        ConnectionOption::TrustCertificate => {
+                                            this.new_connection_trust_certificate = *checked
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
             };
             let form = form
                 .child(switch(
@@ -2449,18 +2665,36 @@ impl DatabasePanel {
 
         let connect = SettingItem::render(move |_options, _window, _cx| {
             let connect_entity = connect_entity.clone();
+            let cancel_entity = connect_entity.clone();
             h_flex()
+                .gap_2()
                 .child(
                     Button::new("add-connection")
-                        .label("Connect")
+                        .label(if editing { "Save" } else { "Connect" })
                         .primary()
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             connect_entity.update(cx, |this, cx| {
-                                this.add_connection(window, cx);
+                                if editing {
+                                    this.save_connection(window, cx);
+                                } else {
+                                    this.add_connection(window, cx);
+                                }
                             });
                         }),
                 )
+                .when(editing, |row| {
+                    row.child(
+                        Button::new("cancel-edit-connection")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(move |_, window, cx| {
+                                cancel_entity.update(cx, |this, cx| {
+                                    this.stop_editing(window, cx);
+                                });
+                            }),
+                    )
+                })
                 .into_any_element()
         });
 
@@ -2582,7 +2816,8 @@ impl DatabasePanel {
                     .sidebar_width(px(0.))
                     .page(
                         SettingPage::new(format!(
-                            "Add {} Connection",
+                            "{} {} Connection",
+                            if editing { "Edit" } else { "Add" },
                             header::db_type_label(db_type)
                         ))
                         .group(group),
@@ -2939,9 +3174,9 @@ impl DatabasePanel {
                     .map(|db_type| Tab::new().label(header::db_type_label(*db_type))),
             )
             .selected_index(selected_index)
-            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
+            .on_click(cx.listener(move |this, ix: &usize, window, cx| {
                 if let Some(db_type) = DB_TYPES.get(*ix).copied() {
-                    this.select_type_tab(db_type, cx);
+                    this.select_type_tab(db_type, window, cx);
                 }
             }))
     }
@@ -2984,8 +3219,8 @@ impl DatabasePanel {
                     .label("Add Connection"),
             )
             .selected_index(selected_index)
-            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
-                this.select_connection_tab(&filtered_ids, *ix, cx);
+            .on_click(cx.listener(move |this, ix: &usize, window, cx| {
+                this.select_connection_tab(&filtered_ids, *ix, window, cx);
             }))
     }
 }
@@ -3005,7 +3240,9 @@ impl Render for DatabasePanel {
                 .cloned()
         });
 
-        let body = match active_connection {
+        let body = match active_connection
+            .filter(|connection| self.editing_connection != Some(connection.id))
+        {
             Some(connection) => self
                 .render_connection_body(&connection, cx)
                 .into_any_element(),
@@ -3038,6 +3275,90 @@ impl Render for DatabasePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn connection() -> ConnectionConfig {
+        ConnectionConfig {
+            id: ConnectionId(1),
+            title: "Shop".into(),
+            db_type: DbType::Postgres,
+            host: Some("localhost".into()),
+            port: Some(5432),
+            username: Some("app".into()),
+            sqlite_path: None,
+            database: Some("shop".into()),
+            ssl: false,
+            read_only: false,
+            production: false,
+            trust_server_certificate: false,
+            databases: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn renaming_or_marking_production_leaves_sessions_open() {
+        let old = connection();
+        let new = ConnectionConfig {
+            title: "Shop (live)".into(),
+            production: true,
+            database: None,
+            ..connection()
+        };
+        assert_eq!(edit_effect(&old, &new, false), EditEffect::default());
+    }
+
+    #[test]
+    fn a_new_password_or_option_needs_a_new_session() {
+        let old = connection();
+        let new_session = EditEffect {
+            new_session: true,
+            ..EditEffect::default()
+        };
+        assert_eq!(edit_effect(&old, &connection(), true), new_session);
+        let new = ConnectionConfig {
+            read_only: true,
+            ..connection()
+        };
+        assert_eq!(edit_effect(&old, &new, false), new_session);
+    }
+
+    #[test]
+    fn a_saved_password_is_not_sent_to_another_host_or_user() {
+        let old = connection();
+        for new in [
+            ConnectionConfig {
+                host: Some("elsewhere".into()),
+                ..connection()
+            },
+            ConnectionConfig {
+                port: Some(6543),
+                ..connection()
+            },
+            ConnectionConfig {
+                username: Some("admin".into()),
+                ..connection()
+            },
+        ] {
+            assert!(edit_effect(&old, &new, false).needs_password);
+            let effect = edit_effect(&old, &new, true);
+            assert!(!effect.needs_password && effect.new_server);
+        }
+    }
+
+    #[test]
+    fn a_password_is_removed_only_when_nothing_else_reads_it() {
+        let gone = connection();
+        let same_server = ConnectionConfig {
+            id: ConnectionId(2),
+            ..connection()
+        };
+        let other_server = ConnectionConfig {
+            port: Some(6543),
+            ..same_server.clone()
+        };
+        assert_eq!(unused_credential(&gone, &[same_server]), None);
+        assert!(unused_credential(&gone, &[other_server]).is_some());
+        assert!(unused_credential(&gone, &[]).is_some());
+    }
 
     fn live(keys: &[(u64, &str)]) -> HashSet<SchemaKey> {
         keys.iter()
