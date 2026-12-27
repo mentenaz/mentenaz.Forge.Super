@@ -204,7 +204,7 @@ impl DatabasePanel {
                                     .outline()
                                     .danger()
                                     .disabled(busy)
-                                    .icon(Icon::new(GIconName::Delete))
+                                    .icon(Icon::empty().path("icons/trash.svg"))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
                                             this.delete_connection(id, window, cx);
