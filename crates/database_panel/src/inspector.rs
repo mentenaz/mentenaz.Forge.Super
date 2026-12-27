@@ -5,15 +5,19 @@
 use database_backend::{ColumnInfo, ConnectionConfig, IndexInfo, TableInfo, ViewInfo};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName as GIconName, Sizable as _, Size, badge::Badge,
-    collapsible::Collapsible, description_list::DescriptionList, h_flex, tag::Tag, v_flex,
+    collapsible::Collapsible, description_list::DescriptionList, h_flex,
+    scroll::ScrollableElement as _, tag::Tag, v_flex,
 };
 use ui::{Color, Label, LabelCommon as _, LabelSize};
 
 use crate::{DatabasePanel, SchemaSelection};
+
+/// Below this the inspector scrolls sideways; narrower, its tables lose cells.
+const INSPECTOR_MIN_WIDTH: f32 = 360.;
 
 impl DatabasePanel {
     /// The right-hand object inspector: static header, then a per-selection
@@ -52,16 +56,13 @@ impl DatabasePanel {
                             .weight(FontWeight::BOLD),
                     ),
             )
-            .child(
-                div()
-                    .id(("database-inspector-scroll", id.0))
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_3()
-                    .child(self.render_inspector_body(connection, tables, views, selection, cx)),
-            )
+            .child(div().w_full().flex_1().min_h_0().child(
+                div().size_full().overflow_scrollbar().child(
+                    div().w_full().min_w(px(INSPECTOR_MIN_WIDTH)).p_3().child(
+                        self.render_inspector_body(connection, tables, views, selection, cx),
+                    ),
+                ),
+            ))
     }
 
     fn render_inspector_body(
