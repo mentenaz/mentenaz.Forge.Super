@@ -328,6 +328,20 @@ pub fn execute_query_blocking(conn: &Connection, script: &str) -> Result<QueryRe
     Ok(last)
 }
 
+/// The first statement in `script` that would undo work, if there is one.
+/// Each statement is committed as it runs, so these have nothing left to undo
+/// and a script holding one should not run at all. Inside a PL/SQL block they
+/// do work, as the block is one statement.
+pub fn undo_statement(script: &str) -> Option<&'static str> {
+    split_statements(script)
+        .iter()
+        .find_map(|statement| match first_keyword(statement).as_str() {
+            "rollback" => Some("ROLLBACK"),
+            "savepoint" => Some("SAVEPOINT"),
+            _ => None,
+        })
+}
+
 /// A short single-line label for `statement`, for error messages.
 fn preview(statement: &str) -> String {
     let flat = statement.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -591,6 +605,19 @@ fn prepare_statement(sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statements_that_would_undo_work_are_found() {
+        assert_eq!(undo_statement("DELETE FROM t;\nROLLBACK;"), Some("ROLLBACK"));
+        assert_eq!(undo_statement("-- dry run\nrollback"), Some("ROLLBACK"));
+        assert_eq!(undo_statement("SAVEPOINT a;\nDELETE FROM t"), Some("SAVEPOINT"));
+        assert_eq!(undo_statement("SELECT 'rollback' FROM dual; COMMIT"), None);
+        assert_eq!(undo_statement("/* ROLLBACK; */ DELETE FROM t"), None);
+        assert_eq!(
+            undo_statement("BEGIN\n  DELETE FROM t;\n  ROLLBACK;\nEND;\n/"),
+            None
+        );
+    }
 
     fn params(database: &str, ssl: bool) -> NetworkConnectParams {
         NetworkConnectParams {

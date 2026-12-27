@@ -22,6 +22,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use database_backend::drivers::oracle;
 use database_backend::{ConnectionId, DbType, QueryResult};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
@@ -856,6 +857,7 @@ impl DatabasePanel {
     /// production connection a write waits for a confirmation.
     fn run_workbench_sql(&mut self, key: SchemaKey, sql: String, cx: &mut Context<Self>) {
         let writes = !self.only_reads(key.0, &sql);
+        let db_type = self.db_type(key.0);
         let (read_only, production) = self
             .connections
             .iter()
@@ -869,6 +871,18 @@ impl DatabasePanel {
             return;
         }
         workbench.pending_write = None;
+        let undo = (db_type == DbType::Oracle)
+            .then(|| oracle::undo_statement(&sql))
+            .flatten();
+        if let Some(keyword) = undo {
+            workbench.outcomes.clear();
+            workbench.result = Some(Err(format!(
+                "Nothing was run. Oracle statements are committed one by one as they run here, \
+                 so {keyword} cannot undo anything. Remove it to run the rest."
+            )));
+            cx.notify();
+            return;
+        }
         if writes && read_only {
             workbench.outcomes.clear();
             workbench.result = Some(Err(
