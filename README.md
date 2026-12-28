@@ -1,6 +1,3 @@
-> [!IMPORTANT]
-> Remove this line to confirm you've reviewed this PR before submitting.
-
 # Mentenaz Forge Super
 
 [![Latest release](https://img.shields.io/github/v/release/mentenaz/mentenaz.Forge.Super?label=release)](https://github.com/mentenaz/mentenaz.Forge.Super/releases/latest)
@@ -16,7 +13,7 @@ It is made by Francois Huyzers ([@mentenaz](https://github.com/mentenaz)). It is
 
 | | |
 | --- | --- |
-| **What it is** | A fork of Zed 1.31 with a developer cockpit added |
+| **What it is** | A fork of Zed 1.36 with a developer cockpit added |
 | **Built with** | Rust and GPUI |
 | **Platforms** | Windows (x86_64), Linux (Debian, Ubuntu, Kali; amd64), macOS (Apple Silicon and Intel) |
 | **Cost and accounts** | Free. No account, no sign-in, no usage data sent |
@@ -24,19 +21,21 @@ It is made by Francois Huyzers ([@mentenaz](https://github.com/mentenaz)). It is
 | **Status** | Experimental. Developed and tested mainly on Windows; Linux and macOS are newer. See [Status](#status) |
 | **Website and docs** | <https://forge.mentenaz-server.com> |
 
-![Zed screenshot](./assets/readme/screenshot.png)
-
 ---
 
 ## Download and install
 
-Every release is on the [releases page](https://github.com/mentenaz/mentenaz.Forge.Super/releases/latest). Builds are named `dev-vN` (for example `dev-v59`), and the installer version is `1.30.0.N`.
+Every release is on the [releases page](https://github.com/mentenaz/mentenaz.Forge.Super/releases/latest). Releases come in two kinds: **stable** (for example `v1.36.0.83`), which has been tried, and **edge** builds (`dev-vN`), made as soon as the code is tagged. The installer version is the four-part number, such as `1.36.0.83`.
 
 **The builds are not code-signed yet**, so each system warns the first time you open one. The steps are below.
 
 ### Windows
 
-Download `Mentenaz-Forge-Super-x86_64.exe` and run it. It installs into your user profile and does not need administrator rights.
+```sh
+winget install Mentenaz.Forge.Super
+```
+
+Or without winget, download `Mentenaz-Forge-Super-x86_64.exe` and run it. It installs into your user profile and does not need administrator rights.
 
 Windows SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
@@ -74,11 +73,12 @@ Forge Super does not update itself. It installs side by side with Zed and uses i
 | --- | --- |
 | **Developer Cockpit** | One operational view of the project, its runtimes and the machine |
 | **Dashboard** | Runtime versions, security findings, outdated dependencies, Git status and system health, shown as healthy, unknown or failed |
-| **Database** | SQLite, PostgreSQL, MySQL and MariaDB, Microsoft SQL Server and Oracle: connections, schema explorer, SQL workbench, schema graph |
+| **Database** | SQLite, PostgreSQL, MySQL and MariaDB, Microsoft SQL Server and Oracle: connections (with read-only and production safeguards), schema explorer, SQL workbench, schema graph |
 | **Visual workflows (Flows)** | Executable workflows as an interactive graph: conditions, loops, try/catch, variables, HTTP actions, port waiting |
 | **Runtime panels** | Node, .NET, Python and Rust project tooling: run, build, test, environments |
 | **Package managers** | npm, NuGet, pip and Cargo: search, install, update, remove, vulnerability scanning |
-| **Helm (GitHub)** | A native GitHub client: repositories, issues, pull requests, Actions, clone, and a read-only repository Workspace |
+| **Helm (GitHub)** | A native GitHub client: inbox, repositories, issues, pull requests and code review, Actions, clone, several accounts, and a read-only repository Workspace |
+| **Notification bell** | Finished tasks and scripts, database events, errors and GitHub notifications for every account, each switched on or off (from `dev-v84`) |
 | **Git Insights** | Commit activity, most-changed files and collaborators |
 | **Process Monitor** | CPU, memory, per-core load, disk, network and running processes |
 | **Script Runner** | Run project scripts from the workspace, with clickable links in the output |
@@ -106,6 +106,8 @@ Workflows are stored as JSON and rendered as a graph that actually runs: sequent
 
 Connect to SQLite, PostgreSQL, MySQL and MariaDB, SQL Server or Oracle, with several connections open at once. Browse tables, columns and relationships, run SQL in the workbench, and see how tables relate in a schema graph.
 
+The workbench runs a script, a selection or the statement at the cursor, shows one result tab per statement, can cancel a slow query (except on Oracle), and copies or exports results as SQL, JSON or CSV. A connection can be marked read-only, or as production so that writes are confirmed first.
+
 ![Schema graph](docs/screenshots/Database_Schema_Graph.png)
 ![SQL workbench](docs/screenshots/Database_Work_Bench.png)
 
@@ -122,7 +124,7 @@ The Rust and Cargo panels read `Cargo.toml` and `Cargo.lock` directly and do not
 
 ### Helm: GitHub inside the editor
 
-Sign in with GitHub's device flow or a token (stored in the operating system's credential store). Helm covers profiles, organizations, repository search and browsing, issues, pull requests (read, create, edit, close, reopen, merge and comment), Actions runs, releases, traffic, collaborators and cloning with a folder picker.
+Sign in with GitHub's device flow or a token (stored in the operating system's credential store), with as many accounts as you like; each workspace remembers its own, and the Git panel pushes and pulls as that account. Helm covers an inbox, repository search and browsing, issues, pull requests (create, merge, check out, and review with line comments), Actions runs with their job graph and logs, releases, packages, security alerts, traffic, collaborators, organizations and cloning.
 
 ![Helm home](docs/screenshots/Helm_Home.png)
 ![Helm repository](docs/screenshots/Helm_Repo_Detail.png)
@@ -144,6 +146,7 @@ A read-only **Workspace** tab opens any repository without cloning it: a file tr
 - **No usage data is sent**, and no crash reports are uploaded. Crashes are written to a local log only.
 - **AI is optional.** The agent panel is there, but you connect a provider yourself, and `"disable_ai": true` removes the interface entirely.
 - **It does not update itself.** The optional daily update check only asks `api.github.com` whether a newer release exists.
+- **GitHub is contacted only for accounts you sign in to.** Once you do, the notification bell asks for each account's notifications every two minutes, unless its GitHub switches are off.
 
 The full list of what the app contacts is on the [Privacy](https://forge.mentenaz-server.com/docs/privacy) page.
 
@@ -178,7 +181,7 @@ cargo build --release -p zed --bin forgedev
 
 On Windows, `script/run-isolated.ps1` builds and runs a separate copy with its own data folder, so a development build does not touch an installed one.
 
-Releases are built by the [`build_installers`](.github/workflows/build_installers.yml) workflow. Pushing a tag matching `dev-v*` builds Windows, Linux and macOS and publishes a release; the workflow can also be run by hand from the Actions tab. Product names (display name, folders, executable and command names, URL scheme) come from [`editions.json`](editions.json).
+Releases are built by the [`build_installers`](.github/workflows/build_installers.yml) workflow. Pushing a tag matching `dev-v*` builds Windows, Linux and macOS and publishes an edge release, which is promoted to stable once it has been tried; the workflow can also be run by hand from the Actions tab. Product names (display name, folders, executable and command names, URL scheme) come from [`editions.json`](editions.json).
 
 ---
 

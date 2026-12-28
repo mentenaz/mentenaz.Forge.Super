@@ -181,8 +181,14 @@ head commit.
   and it is silent when it fails. **Refresh** does the same at once, and the
   comment box is never touched by either.
 
-Marking a draft ready for review, reviews, and the changed files are not
-done; use GitHub for those.
+Drafts can be marked ready or converted back, and **Review changes** opens a
+tab with the diff, line comments, threads and review submission.
+
+### The title bar bell
+
+Helm also checks every listed account for unread notifications, every two
+minutes, and lists them under **GitHub** in the title bar bell (`src/bell.rs`).
+The switches are `notification_bell.github_*` in settings.
 
 ### Scopes Helm asks for
 
@@ -235,9 +241,8 @@ token is handed to `git` for that one command and is not stored in the
 clone. **Cancel** stops the clone and removes the half-cloned folder.
 
 Helm does not install dependencies itself: when the new workspace has a
-`package.json` and no `node_modules`, it offers `npm install`. Pushing and
-pulling in the clone later use git's own credential helper (Git Credential
-Manager, or `gh` if you set that up), not Helm's token.
+`package.json` and no `node_modules`, it offers `npm install`. Later pushes
+and pulls from the git panel use the workspace's account, as described above.
 
 ### Pages
 
