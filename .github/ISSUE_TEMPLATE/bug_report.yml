@@ -1,0 +1,73 @@
+name: Report a bug
+description: Something in Forge Super is not working as expected.
+title: "[BUG] "
+labels: ["bug"]
+assignees: ["mentenaz"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the same thing happens in plain Zed, it is probably Zed's to fix.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Editor or language servers
+        - Terminal
+        - Git panel
+        - Helm (GitHub)
+        - Database
+        - Node, .NET, Python or Rust panels
+        - Package managers
+        - Flows
+        - Extensions
+        - Settings
+        - Installer or updates
+        - Other
+  - type: input
+    id: version
+    attributes:
+      label: Forge Super version
+      description: Filled in for you when you use Help, File Bug Report.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - winget
+        - apt
+        - Download from GitHub
+        - Built from source
+  - type: textarea
+    id: environment
+    attributes:
+      label: System details
+      description: In the app, run "zed copy system specs into clipboard".
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: >
+        Run "zed open log" for the log. Check it for passwords, tokens and
+        other private details before you paste it.

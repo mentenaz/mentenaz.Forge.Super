@@ -6759,6 +6759,7 @@ dependencies = [
  "client",
  "extension_host",
  "gpui",
+ "release_channel",
  "system_specs",
  "urlencoding",
  "util",
@@ -20424,6 +20425,7 @@ name = "system_specs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "app_names",
  "gpui",
  "human_bytes",
  "pciid-parser",

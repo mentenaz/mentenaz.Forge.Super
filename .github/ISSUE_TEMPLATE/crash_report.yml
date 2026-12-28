@@ -1,0 +1,38 @@
+name: Report a crash or freeze
+description: Forge Super closes, hangs or stops responding.
+title: "[CRASH] "
+labels: ["bug"]
+assignees: ["mentenaz"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Forge Super sends no crash reports by itself, so this is the only way we hear of one.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What were you doing when it happened?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Forge Super version
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+  - type: textarea
+    id: environment
+    attributes:
+      label: System details
+      description: In the app, run "zed copy system specs into clipboard".
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: >
+        Run "zed reveal log in file manager" and paste the last lines. Check
+        them for passwords, tokens and other private details first.

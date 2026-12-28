@@ -17,6 +17,7 @@ doctest = false
 default = []
 
 [dependencies]
+app_names.workspace = true
 anyhow.workspace = true
 gpui.workspace = true
 human_bytes.workspace = true
