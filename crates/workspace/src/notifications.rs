@@ -609,6 +609,15 @@ impl Workspace {
     }
 
     pub fn show_error<E: WorkspaceError + 'static>(&mut self, err: E, cx: &mut Context<Self>) {
+        let mut entry = forge_notifications::Notification::new(
+            forge_notifications::Source::Forge,
+            forge_notifications::Kind::Error,
+            err.primary_message(),
+        );
+        if let Some(detail) = err.secondary_message() {
+            entry = entry.detail(detail);
+        }
+        forge_notifications::push(entry, cx);
         self.show_notification(NotificationId::unique::<E>(), cx, |cx| {
             cx.new(|cx| {
                 simple_message_notification::MessageNotification::from_workspace_error(err, cx)
@@ -629,6 +638,18 @@ impl Workspace {
 
     pub fn show_toast(&mut self, toast: Toast, cx: &mut Context<Self>) {
         self.dismiss_notification(&toast.id, cx);
+        // One that hides itself only confirms what was just done.
+        if !toast.autohide {
+            let mut entry = forge_notifications::Notification::new(
+                forge_notifications::Source::Forge,
+                forge_notifications::Kind::Info,
+                toast.message.to_string(),
+            );
+            if let Some((_, on_click)) = toast.on_click.clone() {
+                entry = entry.on_open(move |window, cx| on_click(window, cx));
+            }
+            forge_notifications::push(entry, cx);
+        }
         self.show_notification(toast.id.clone(), cx, |cx| {
             cx.new(|cx| {
                 simple_message_notification::MessageNotification::new(toast.message, cx).when_some(

@@ -514,6 +514,9 @@ fn tree_row_object_name(id: &str) -> Option<&str> {
     Some(id)
 }
 
+/// A query this slow is listed under the bell when it ends.
+const LONG_QUERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl DatabasePanel {
     /// Ensures a `WorkbenchState` exists for `key`, creating one (seeded from
     /// any persisted history) if this is the first time it's been opened
@@ -1015,13 +1018,20 @@ impl DatabasePanel {
         let refresh_schema = may_change_schema(&sql);
         let statements = script_statements(&sql, self.sql_dialect(id));
 
+        let started = std::time::Instant::now();
+        let cancelled = cancel.clone();
+
         cx.spawn(async move |this, cx| {
             let result = gpui_tokio::Tokio::spawn_result(cx, async move {
                 let total = statements.len();
                 let mut outcomes = Vec::with_capacity(total);
+                let mut lost = false;
                 for (index, statement) in statements.iter().enumerate() {
                     let outcome = session.execute(statement, &cancel).await;
                     let failed = outcome.is_err();
+                    if let Err(error) = &outcome {
+                        lost = session.lost_connection(&error.to_string()).await;
+                    }
                     outcomes.push(
                         outcome.map_err(|err| statement_error(err.to_string(), index, total)),
                     );
@@ -1029,7 +1039,7 @@ impl DatabasePanel {
                         break;
                     }
                 }
-                anyhow::Ok(outcomes)
+                anyhow::Ok((outcomes, lost))
             })
             .await;
 
@@ -1040,13 +1050,22 @@ impl DatabasePanel {
                 workbench.running = false;
                 workbench.cancel = None;
                 match result {
-                    Ok(outcomes) => {
+                    Ok((outcomes, lost)) => {
+                        let failed = outcomes.iter().any(|outcome| outcome.is_err());
                         workbench.outcomes = outcomes
                             .into_iter()
                             .map(|outcome| outcome.map(Rc::new))
                             .collect();
                         let shown = first_to_show(&workbench.outcomes);
                         this.show_outcome(&key, shown, cx);
+                        this.report_query(
+                            &key,
+                            started.elapsed(),
+                            failed,
+                            lost,
+                            cancelled.is_cancelled(),
+                            cx,
+                        );
                         // Even a failed script may have applied its earlier
                         // statements, so refresh regardless of the outcome.
                         if refresh_schema {
@@ -1060,6 +1079,38 @@ impl DatabasePanel {
             .ok();
         })
         .detach();
+    }
+
+    /// Tells the bell about a lost session, or a query that took long enough
+    /// for the user to have looked elsewhere.
+    fn report_query(
+        &self,
+        key: &SchemaKey,
+        took: std::time::Duration,
+        failed: bool,
+        lost: bool,
+        cancelled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (kind, detail) = if lost {
+            (
+                forge_notifications::Kind::Error,
+                "The connection was lost".to_string(),
+            )
+        } else if cancelled || took < LONG_QUERY {
+            return;
+        } else if failed {
+            (
+                forge_notifications::Kind::Error,
+                format!("Query failed after {}s", took.as_secs()),
+            )
+        } else {
+            (
+                forge_notifications::Kind::Success,
+                format!("Query finished in {}s", took.as_secs()),
+            )
+        };
+        self.record_notification(key.0, Some(&key.1), kind, detail, cx);
     }
 
     pub(crate) fn query_running(&self, key: &SchemaKey) -> bool {

@@ -1111,6 +1111,18 @@
     // one account, that account is used.
     "default_account": null,
   },
+  // What the title bar's bell lists. Switching one off does not stop its pop-ups.
+  "notification_bell": {
+    // Tasks that finished or failed.
+    "tasks": true,
+    // Script Runner runs that finished or failed.
+    "scripts": true,
+    // Saved connections that could not be reconnected, lost sessions, and
+    // queries that ran for 10 seconds or more.
+    "database": true,
+    // Errors and messages from Forge Super itself.
+    "forge": true,
+  },
   // Forge's language services. One that is switched off does not exist: no panel, package
   // manager, commands, offers, Dashboard section, scans or version selection. Zed's own language
   // support is not affected. A change applies after a reload.

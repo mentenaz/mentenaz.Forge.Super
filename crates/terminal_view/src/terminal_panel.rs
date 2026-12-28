@@ -1814,6 +1814,35 @@ impl Panel for TerminalPanel {
 struct TerminalProvider(Entity<TerminalPanel>);
 
 impl workspace::TerminalProvider for TerminalProvider {
+    fn reveal_task(&self, full_label: &str, window: &mut Window, cx: &mut App) {
+        let panel = self.0.clone();
+        let full_label = full_label.to_string();
+        // The workspace is being updated by the caller, and finding the
+        // terminal reads it.
+        window.defer(cx, move |window, cx| {
+            let (found, workspace) = panel.update(cx, |panel, cx| {
+                let found = panel.terminals_for_task(&full_label, cx).pop();
+                let found = found.map(|(index, pane, _)| {
+                    let docked = panel.center.panes().into_iter().any(|own| *own == pane);
+                    (index, pane, docked)
+                });
+                (found, panel.workspace.clone())
+            });
+            workspace
+                .update(cx, |workspace, cx| {
+                    if found.as_ref().is_none_or(|(_, _, docked)| *docked) {
+                        workspace.focus_panel::<TerminalPanel>(window, cx);
+                    }
+                })
+                .log_err();
+            if let Some((index, pane, _)) = found {
+                pane.update(cx, |pane, cx| {
+                    pane.activate_item(index, true, true, window, cx)
+                });
+            }
+        });
+    }
+
     fn spawn(
         &self,
         task: SpawnInTerminal,

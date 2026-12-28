@@ -11,6 +11,7 @@ path = "src/script_runner_panel.rs"
 doctest = false
 
 [dependencies]
+forge_notifications.workspace = true
 anyhow.workspace = true
 forge_trust_gate.workspace = true
 fs.workspace = true

@@ -11,7 +11,7 @@ use task::{
     TaskHook, TaskTemplate, TaskVariables, VariableName,
 };
 use ui::Window;
-use util::TryFutureExt;
+use util::{ResultExt as _, TryFutureExt};
 
 use crate::{SaveIntent, Toast, Workspace, notifications::NotificationId};
 
@@ -24,6 +24,37 @@ pub enum ScheduledTaskResult {
 }
 
 type TaskCompletionHandler = Box<dyn FnOnce(ScheduledTaskResult, &mut AsyncWindowContext)>;
+
+/// Lists a finished task under the title bar's bell.
+fn record_task(
+    label: &str,
+    full_label: String,
+    succeeded: bool,
+    workspace: WeakEntity<Workspace>,
+    cx: &mut App,
+) {
+    let (kind, outcome) = if succeeded {
+        (forge_notifications::Kind::Success, "Task finished")
+    } else {
+        (forge_notifications::Kind::Error, "Task failed")
+    };
+    forge_notifications::push(
+        forge_notifications::Notification::new(
+            forge_notifications::Source::Tasks,
+            kind,
+            label.to_string(),
+        )
+        .detail(outcome)
+        .on_open(move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.reveal_task_terminal(&full_label, window, cx)
+                })
+                .log_err();
+        }),
+        cx,
+    );
+}
 
 impl Workspace {
     pub fn can_schedule_tasks(&self, cx: &App) -> bool {
@@ -131,6 +162,8 @@ impl Workspace {
         }
 
         if self.terminal_provider.is_some() {
+            let task_label = spawn_in_terminal.label.clone();
+            let task_full_label = spawn_in_terminal.full_label.clone();
             let task = cx.spawn_in(window, async move |workspace, cx| {
                 Self::save_for_task(&workspace, spawn_in_terminal.save, cx).await;
 
@@ -148,9 +181,33 @@ impl Workspace {
                         Some(Ok(status)) => {
                             if status.success() {
                                 log::debug!("Task spawn succeeded");
+                                workspace
+                                    .update(cx, |_, cx| {
+                                        let workspace = cx.weak_entity();
+                                        record_task(
+                                            &task_label,
+                                            task_full_label.clone(),
+                                            true,
+                                            workspace,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
                                 ScheduledTaskResult::Success
                             } else {
                                 log::debug!("Task spawn failed, code: {:?}", status.code());
+                                workspace
+                                    .update(cx, |_, cx| {
+                                        let workspace = cx.weak_entity();
+                                        record_task(
+                                            &task_label,
+                                            task_full_label.clone(),
+                                            false,
+                                            workspace,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
                                 ScheduledTaskResult::Failure
                             }
                         }

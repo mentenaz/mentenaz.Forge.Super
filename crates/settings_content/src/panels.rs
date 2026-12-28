@@ -19,6 +19,29 @@ pub struct SidePanelSettingsContent {
     pub dock: Option<DockSide>,
 }
 
+/// What the title bar's bell lists. The pop-ups themselves are not affected.
+#[with_fallible_options]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct NotificationBellSettingsContent {
+    /// Tasks that finished or failed.
+    ///
+    /// Default: true
+    pub tasks: Option<bool>,
+    /// Script Runner runs that finished or failed.
+    ///
+    /// Default: true
+    pub scripts: Option<bool>,
+    /// Saved connections that could not be reconnected, lost sessions, and
+    /// long queries.
+    ///
+    /// Default: true
+    pub database: Option<bool>,
+    /// Errors and messages from Forge Super itself.
+    ///
+    /// Default: true
+    pub forge: Option<bool>,
+}
+
 /// Which of Forge's language services exist. One that is off has no panel, package manager,
 /// commands, offers, scans or version selection. Changes apply after a reload.
 #[with_fallible_options]

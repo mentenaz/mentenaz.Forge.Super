@@ -1,5 +1,6 @@
 mod application_menu;
 pub mod collab;
+mod notification_bell;
 mod onboarding_banner;
 mod plan_chip;
 mod update_version;
@@ -402,6 +403,7 @@ impl Render for TitleBar {
                 .child(self.render_call_controls(window, cx))
                 .children(self.render_connection_status(status, cx))
                 .child(self.update_version.clone())
+                .child(notification_bell::render(cx))
                 .when(
                     user.is_none()
                         && is_signed_out_or_auth_error
@@ -512,6 +514,10 @@ impl TitleBar {
             }),
         );
         subscriptions.push(cx.observe(&user_store, |_a, _, cx| cx.notify()));
+        // The bell's unread count.
+        subscriptions
+            .push(cx.observe_global::<forge_notifications::Notifications>(|_, cx| cx.notify()));
+        subscriptions.push(cx.observe_global::<SettingsStore>(|_, cx| cx.notify()));
         if let Some(workspace_entity) = workspace.weak_handle().upgrade() {
             subscriptions.push(cx.subscribe(
                 &workspace_entity,

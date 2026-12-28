@@ -45,6 +45,7 @@ $forkCrates = @(
     'dotnet_panel',
     'flows_panel',
     'forge_services',
+    'forge_notifications',
     'forge_trust_gate',
     'helm_backend',
     'helm_ui',

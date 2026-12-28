@@ -1,0 +1,18 @@
+[package]
+name = "forge_notifications"
+description = "The list behind the title bar's bell: what finished or failed while you were doing something else."
+license = "Apache-2.0"
+edition.workspace = true
+version = "0.1.0"
+publish = false
+
+[lib]
+path = "src/forge_notifications.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+settings.workspace = true
+
+[lints]
+workspace = true

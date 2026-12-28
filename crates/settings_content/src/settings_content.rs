@@ -371,6 +371,8 @@ pub struct SettingsContent {
     /// Which of Forge's language services exist.
     pub services: Option<ServicesSettingsContent>,
 
+    pub notification_bell: Option<NotificationBellSettingsContent>,
+
     pub cockpit_panel: Option<SidePanelSettingsContent>,
     pub helm_panel: Option<HelmPanelSettingsContent>,
     pub python_panel: Option<SidePanelSettingsContent>,
@@ -604,6 +606,7 @@ fallible_options::flattened_deserialize!(SettingsContent {
         node, proxy, reduce_motion, server_url, credentials_url, session, telemetry, terminal,
         title_bar, vim_mode, calls, which_key, vim, modeline_lines, feature_flags,
         instrumentation,
+        notification_bell,
         services, cockpit_panel, helm_panel, python_panel, node_panel, dotnet_panel, flows_panel,
         rust_panel, script_runner_panel, database_panel, processes_panel, scaffold_panel,
     },

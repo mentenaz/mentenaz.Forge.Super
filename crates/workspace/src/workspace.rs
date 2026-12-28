@@ -333,6 +333,10 @@ pub trait TerminalProvider {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Option<Result<ExitStatus>>>;
+
+    /// Brings the terminal that ran the task with this `full_label` to the
+    /// front, or just the terminals if it has been closed.
+    fn reveal_task(&self, _full_label: &str, _window: &mut Window, _cx: &mut App) {}
 }
 
 pub trait DebuggerProvider {
@@ -3574,6 +3578,12 @@ impl Workspace {
 
     pub fn set_prompt_for_open_path(&mut self, prompt: PromptForOpenPath) {
         self.on_prompt_for_open_path = Some(prompt)
+    }
+
+    fn reveal_task_terminal(&mut self, full_label: &str, window: &mut Window, cx: &mut App) {
+        if let Some(provider) = self.terminal_provider.as_ref() {
+            provider.reveal_task(full_label, window, cx);
+        }
     }
 
     pub fn set_terminal_provider(&mut self, provider: impl TerminalProvider + 'static) {

@@ -204,6 +204,7 @@ impl VsCodeSettings {
             file_finder: None,
             flows: None,
             services: None,
+            notification_bell: None,
             cockpit_panel: None,
             helm_panel: None,
             python_panel: None,

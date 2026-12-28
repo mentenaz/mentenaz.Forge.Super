@@ -72,6 +72,7 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         search_and_files_page(),
         window_and_layout_page(),
         panels_page(),
+        notifications_page(),
         debugger_page(),
         terminal_page(),
         version_control_page(),
@@ -9981,6 +9982,103 @@ fn ai_page(cx: &App) -> SettingsPage {
             edit_prediction_display_sub_section(),
         )
         .into(),
+    }
+}
+
+fn notifications_page() -> SettingsPage {
+    fn bell_section() -> [SettingsPageItem; 5] {
+        [
+            SettingsPageItem::SectionHeader("Notification Bell"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Tasks",
+                description: "List tasks that finished or failed.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.tasks"),
+                    pick: |settings_content| {
+                        settings_content.notification_bell.as_ref()?.tasks.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .tasks = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Scripts",
+                description: "List Script Runner runs that finished or failed.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.scripts"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .scripts
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .scripts = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Database",
+                description: "List connections that could not be reconnected, lost sessions, and queries that ran for 10 seconds or more.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.database"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .database
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .database = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Forge",
+                description: "List errors and messages from Forge Super. Pop-ups are shown either way.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.forge"),
+                    pick: |settings_content| {
+                        settings_content.notification_bell.as_ref()?.forge.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .forge = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
+    SettingsPage {
+        title: "Notifications",
+        items: concat_sections![bell_section()],
     }
 }
 

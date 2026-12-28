@@ -346,6 +346,8 @@ pub struct ScriptRunnerPanel {
     /// panel has rendered (it needs a `Window` to build), so a run
     /// dispatched before then can't set it at dispatch time.
     pending_command: Option<String>,
+    /// The command of the run in progress or just finished.
+    last_command: String,
 
     /// Latest SPFx debug query-string seen in this run, if any.
     debug_script: Option<String>,
@@ -438,6 +440,9 @@ impl ScriptRunnerPanel {
                                             format!("[exit {exit_code} · failed]")
                                         };
                                         panel.output.push(marker);
+                                        if !was_killed {
+                                            panel.record_finished_run(exit_code, cx);
+                                        }
                                         // Future wiring point: notify a host app's own
                                         // run-completion channel here, the way the ported
                                         // source notified `AppState::script_done_tx`.
@@ -463,6 +468,7 @@ impl ScriptRunnerPanel {
                 kill_flag: Arc::new(AtomicBool::new(false)),
                 run_env: Vec::new(),
                 pending_command: None,
+                last_command: String::new(),
                 debug_script: None,
                 debug_copied: false,
                 detected_links: Vec::new(),
@@ -539,6 +545,7 @@ impl ScriptRunnerPanel {
         self.output.clear();
         self.output.push(format!("$ {cmd}"));
         self.pending_command = Some(cmd.clone());
+        self.last_command = cmd.clone();
         self.debug_script = None;
         self.debug_copied = false;
         self.detected_links.clear();
@@ -558,6 +565,30 @@ impl ScriptRunnerPanel {
             let env = with_ide_runtimes(env, &cwd);
             run_shell_blocking(&cmd, &cwd, &env, event_tx, kill_flag);
         });
+    }
+
+    /// Lists a finished run under the title bar's bell.
+    fn record_finished_run(&self, exit_code: i32, cx: &mut Context<Self>) {
+        let (kind, outcome) = if exit_code == 0 {
+            (forge_notifications::Kind::Success, "passed".to_string())
+        } else {
+            (
+                forge_notifications::Kind::Error,
+                format!("failed with exit code {exit_code}"),
+            )
+        };
+        forge_notifications::push(
+            forge_notifications::Notification::new(
+                forge_notifications::Source::Scripts,
+                kind,
+                self.last_command.clone(),
+            )
+            .detail(format!("Script {outcome}"))
+            .on_open(|window, cx| {
+                window.dispatch_action(Box::new(ToggleFocus), cx);
+            }),
+            cx,
+        );
     }
 
     fn stop(&mut self) {

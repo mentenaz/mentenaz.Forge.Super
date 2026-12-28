@@ -500,6 +500,16 @@ impl Session {
 
     /// Runs `sql`, stopping early with [`DatabaseError::Cancelled`] once
     /// `cancel` is cancelled. Needs a tokio runtime.
+    /// Whether `error`, from [`Self::execute`], came with the session being
+    /// lost. Only PostgreSQL and MySQL keep one that can be.
+    pub async fn lost_connection(&self, error: &str) -> bool {
+        match &self.0 {
+            DbConn::Postgres { client, .. } => client.lock().await.is_closed(),
+            DbConn::MySql { .. } => error.contains("connection was lost"),
+            _ => false,
+        }
+    }
+
     pub async fn execute(
         &self,
         sql: &str,

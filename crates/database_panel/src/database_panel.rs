@@ -47,6 +47,7 @@ use gpui_component::{
 };
 use settings::Settings as _;
 use ui::{Color, Label, LabelCommon as _, LabelSize};
+use util::ResultExt as _;
 use workspace::{
     SERIALIZATION_THROTTLE_TIME, Workspace,
     dock::{DockPosition, Panel, PanelEvent},
@@ -766,7 +767,7 @@ impl DatabasePanel {
         self.startup_reconnect = true;
         let panel = cx.entity();
         cx.spawn(async move |_, cx| {
-            for id in ids {
+            for &id in &ids {
                 loop {
                     let started = panel.update(cx, |panel, cx| {
                         if panel.registry_busy {
@@ -798,8 +799,109 @@ impl DatabasePanel {
                 panel.startup_reconnect = false;
                 cx.notify();
             });
+            // A connection with no database chosen is still being looked
+            // up, so wait before saying how each one ended.
+            for id in ids {
+                loop {
+                    let connecting = panel.update(cx, |panel, _| {
+                        matches!(panel.statuses.get(&id), Some(ConnectionStatus::Connecting))
+                    });
+                    if !connecting {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                }
+                panel.update(cx, |panel, cx| {
+                    if let Some(ConnectionStatus::Error(message)) = panel.statuses.get(&id) {
+                        let detail = format!("Could not reconnect: {message}");
+                        panel.record_notification(
+                            id,
+                            None,
+                            forge_notifications::Kind::Error,
+                            detail,
+                            cx,
+                        );
+                    }
+                });
+            }
         })
         .detach();
+    }
+
+    /// Lists something about a connection under the title bar's bell.
+    /// Clicking it shows the connection, and `database`'s workbench when one
+    /// is given.
+    fn record_notification(
+        &self,
+        id: ConnectionId,
+        database: Option<&str>,
+        kind: forge_notifications::Kind,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(connection) = self.connections.iter().find(|c| c.id == id) else {
+            return;
+        };
+        let title = match database {
+            Some(database) if !database.is_empty() => {
+                format!("{}/{database}", connection.title)
+            }
+            _ => connection.title.to_string(),
+        };
+        let open_workbench = database.is_some();
+        let panel = cx.weak_entity();
+        let workspace = self.workspace.clone();
+        forge_notifications::push(
+            forge_notifications::Notification::new(
+                forge_notifications::Source::Database,
+                kind,
+                title,
+            )
+            .detail(detail)
+            .on_open(move |window, cx| {
+                workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.focus_panel::<DatabasePanel>(window, cx);
+                    })
+                    .log_err();
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.show_connection(id, open_workbench, window, cx)
+                    })
+                    .log_err();
+            }),
+            cx,
+        );
+    }
+
+    fn show_connection(
+        &mut self,
+        id: ConnectionId,
+        open_workbench: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(db_type) = self.db_type_of(id) else {
+            return;
+        };
+        self.stop_editing(window, cx);
+        self.active_type = db_type;
+        self.active_connection = Some(id);
+        self.active_connection_by_type.insert(db_type, id);
+        self.persist_connections(cx);
+        if open_workbench && self.registry.is_connected(id) {
+            self.open_workbench_tab(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn db_type_of(&self, id: ConnectionId) -> Option<DbType> {
+        self.connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map(|connection| connection.db_type)
     }
 
     /// Recomputes [`Self::live_keys`] from the registry and saves which

@@ -4990,6 +4990,7 @@ dependencies = [
  "database_backend",
  "db",
  "editor",
+ "forge_notifications",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",
@@ -5004,6 +5005,7 @@ dependencies = [
  "settings",
  "sqlformat",
  "ui",
+ "util",
  "workspace",
  "zed_credentials_provider",
 ]
@@ -7160,6 +7162,14 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "uuid",
+]
+
+[[package]]
+name = "forge_notifications"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "settings",
 ]
 
 [[package]]
@@ -18366,6 +18376,7 @@ name = "script_runner_panel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "forge_notifications",
  "forge_trust_gate",
  "fs",
  "gpui",
@@ -21081,6 +21092,7 @@ dependencies = [
  "cloud_api_types",
  "command_palette_hooks",
  "db",
+ "forge_notifications",
  "fs",
  "git_ui_core",
  "gpui",
@@ -24785,6 +24797,7 @@ dependencies = [
  "ctor",
  "db",
  "dirs",
+ "forge_notifications",
  "forge_trust",
  "fs",
  "futures 0.3.34",
