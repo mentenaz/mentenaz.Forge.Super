@@ -99,9 +99,12 @@ form, `Tag::custom(color.opacity(0.2), color, color.opacity(0.3))`, or
 
 - Always pass `-j 8` to cargo on this machine.
 - For a manual test run use `script/run-isolated.ps1`, which builds and runs
-  the app as a separate "ForgeSuperBuild" with its own data directory and
-  instance lock. A plain `cargo run` shares both with an installed Forge and
-  will not start while it is running.
+  the app on the `dev` channel, as a separate "ForgeSuperDevBuild" with its
+  own data directory and instance lock. `-Channel stable` builds the stable
+  channel instead ("ForgeSuperBuild"). A running copy from the same checkout is
+  stopped first, unless `-KeepExisting` is given. A plain `cargo run` shares
+  its data and lock with an installed Forge and will not start while that is
+  running.
 - A cargo command left running holds the target-directory lock and blocks any
   other build, so do not leave one in the background while someone else builds.
 - A crate's package name can differ from its directory
@@ -111,7 +114,7 @@ form, `Tag::custom(color.opacity(0.2), color, color.opacity(0.3))`, or
   edition's `dir` from `editions.json` plus the channel. On the `stable`
   channel the installed app and a plain `target/debug/forgedev.exe` both log
   to `%LOCALAPPDATA%\ForgeSuper\logs\ForgeSuper.log`; `run-isolated.ps1` builds
-  log to `%LOCALAPPDATA%\ForgeSuperBuild\logs\ForgeSuperBuild.log`. A build
+  log to `%LOCALAPPDATA%\ForgeSuperDevBuild\logs\ForgeSuperDevBuild.log`. A build
   launched from a terminal logs to that terminal instead.
 
 # App names and channel

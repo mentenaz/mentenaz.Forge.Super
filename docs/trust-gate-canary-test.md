@@ -25,7 +25,7 @@ Two things prove the result, in this order of weight:
    that exists is proof the program ran, and an empty marker folder is proof it
    did not.
 2. **The gate log.** Every decision the gate makes is written to the Forge log
-   (`%LOCALAPPDATA%\ForgeSuperBuild\logs\ForgeSuperBuild.log` for an isolated
+   (`%LOCALAPPDATA%\ForgeSuperDevBuild\logs\ForgeSuperDevBuild.log` for an isolated
    build). Lines start with `forge_trust_gate:` and name the decision, the program
    and its arguments, the folder, who asked, and why:
 
