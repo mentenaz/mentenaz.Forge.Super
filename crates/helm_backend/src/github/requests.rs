@@ -479,6 +479,11 @@ pub fn notifications() -> ApiRequest {
     get("/notifications?all=true&per_page=50".to_string())
 }
 
+/// The account's unread notifications, newest first.
+pub fn unread_notifications() -> ApiRequest {
+    get("/notifications?per_page=20".to_string())
+}
+
 pub fn mark_notification_read(thread: &str) -> ApiRequest {
     with_body(
         "PATCH",

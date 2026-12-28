@@ -9116,6 +9116,7 @@ dependencies = [
  "db",
  "editor",
  "emojis",
+ "forge_notifications",
  "forge_trust",
  "forge_trust_gate",
  "fs",

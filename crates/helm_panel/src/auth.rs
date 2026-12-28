@@ -194,6 +194,9 @@ impl HelmPanel {
                 self.load_inbox(true, cx);
                 self.check_repo_access(false, cx);
                 self.offer_review_account(cx);
+                if self.pending_bell.is_some() {
+                    self.show_pending_bell(cx);
+                }
                 // An action that was bounced here for a missing scope: put
                 // the user back where they were and re-send it.
                 // `may_reauthorize: false` so a second rejection reports the

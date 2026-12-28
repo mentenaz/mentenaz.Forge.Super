@@ -101,6 +101,7 @@ impl HelmPanel {
         self.gh_state = Arc::new(GhState::new(self.gh_state.http.clone()));
         self.active_login = login;
         self.adding_account = false;
+        self.pending_bell = None;
         // Checked again for the new account once it is signed in. The offer
         // to switch was about the previous account: it goes, and the new
         // account gets its own if it cannot push either.

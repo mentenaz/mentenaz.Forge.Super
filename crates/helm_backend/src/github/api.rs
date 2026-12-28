@@ -1675,6 +1675,12 @@ pub async fn gh_get_notifications(state: &GhState) -> Result<Vec<GhNotification>
     fetch(state, requests::notifications()).await
 }
 
+pub async fn gh_get_unread_notifications(
+    state: &GhState,
+) -> Result<Vec<GhNotification>, GhError> {
+    fetch(state, requests::unread_notifications()).await
+}
+
 pub async fn gh_mark_notification_read(thread: &str, state: &GhState) -> Result<(), GhError> {
     perform(state, requests::mark_notification_read(thread)).await
 }

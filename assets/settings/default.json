@@ -1122,6 +1122,14 @@
     "database": true,
     // Errors and messages from Forge Super itself.
     "forge": true,
+    // GitHub notifications for every account signed in to Helm, by why
+    // GitHub sent them: review and approval requests, mentions, assignments,
+    // finished workflow runs, and everything else.
+    "github_reviews": true,
+    "github_mentions": true,
+    "github_assignments": true,
+    "github_checks": true,
+    "github_activity": true,
   },
   // Forge's language services. One that is switched off does not exist: no panel, package
   // manager, commands, offers, Dashboard section, scans or version selection. Zed's own language

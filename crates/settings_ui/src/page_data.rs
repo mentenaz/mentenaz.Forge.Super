@@ -10076,9 +10076,130 @@ fn notifications_page() -> SettingsPage {
         ]
     }
 
+    fn github_section() -> [SettingsPageItem; 6] {
+        [
+            SettingsPageItem::SectionHeader("GitHub"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Review Requests",
+                description: "List pull request reviews and deployment approvals asked of you.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.github_reviews"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .github_reviews
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .github_reviews = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Mentions",
+                description: "List mentions of you or your team.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.github_mentions"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .github_mentions
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .github_mentions = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Assignments",
+                description: "List issues and pull requests assigned to you.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.github_assignments"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .github_assignments
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .github_assignments = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Checks",
+                description: "List finished workflow runs.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.github_checks"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .github_checks
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .github_checks = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Other Activity",
+                description: "List everything else, such as replies and watched repositories.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("notification_bell.github_activity"),
+                    pick: |settings_content| {
+                        settings_content
+                            .notification_bell
+                            .as_ref()?
+                            .github_activity
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .notification_bell
+                            .get_or_insert_default()
+                            .github_activity = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     SettingsPage {
         title: "Notifications",
-        items: concat_sections![bell_section()],
+        items: concat_sections![bell_section(), github_section()],
     }
 }
 

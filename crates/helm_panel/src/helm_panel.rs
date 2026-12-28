@@ -11,6 +11,7 @@ mod accounts;
 mod activity;
 mod attach;
 mod auth;
+mod bell;
 mod branches;
 mod cards;
 mod changes;
@@ -161,6 +162,7 @@ impl HelmView for HelmPanel {
 }
 
 pub fn init(cx: &mut App) {
+    bell::init(cx);
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
             workspace.toggle_panel_focus::<HelmPanel>(window, cx);
@@ -308,6 +310,9 @@ pub struct HelmPanel {
     /// Set when an action was bounced to the auth gate for a missing scope;
     /// re-sent by `start_session` once the scope is granted.
     pending_action: Option<PendingAction>,
+    /// A notification clicked in the title bar's bell, opened once its
+    /// account is signed in (`bell.rs`).
+    pending_bell: Option<helm_backend::github::GhNotification>,
     /// The Git panel's "Using Helm" local follow-up, parked when its Create
     /// dialog confirms and consumed by [`Self::attach_created_repo`] once
     /// `gh_create_repo` returns the new repository. Cleared on a terminal
@@ -613,6 +618,7 @@ impl HelmPanel {
                 account_loading: false,
                 workspace_remote_https: false,
                 pending_action: None,
+            pending_bell: None,
                 pending_attach: None,
                 scope_to_authorize: "repo",
                 code_copied: false,

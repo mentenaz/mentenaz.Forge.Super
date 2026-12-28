@@ -60,7 +60,7 @@ pub use api::{
     gh_list_artifacts, gh_rerun_job, gh_rerun_run,
 };
 pub use api::{
-    gh_get_issue, gh_get_notifications, gh_mark_all_notifications_read, gh_mark_notification_read,
+    gh_get_issue, gh_get_notifications, gh_get_unread_notifications, gh_mark_all_notifications_read, gh_mark_notification_read,
 };
 pub use error::{ErrorLink, GhError, RawResponse, interpret, interpret_empty, rate_limit_message};
 pub use gh_cli::{

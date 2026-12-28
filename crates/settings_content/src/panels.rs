@@ -40,6 +40,26 @@ pub struct NotificationBellSettingsContent {
     ///
     /// Default: true
     pub forge: Option<bool>,
+    /// GitHub: pull request reviews and deployment approvals asked of you.
+    ///
+    /// Default: true
+    pub github_reviews: Option<bool>,
+    /// GitHub: mentions of you or your team.
+    ///
+    /// Default: true
+    pub github_mentions: Option<bool>,
+    /// GitHub: issues and pull requests assigned to you.
+    ///
+    /// Default: true
+    pub github_assignments: Option<bool>,
+    /// GitHub: finished workflow runs.
+    ///
+    /// Default: true
+    pub github_checks: Option<bool>,
+    /// GitHub: everything else, such as replies and watched repositories.
+    ///
+    /// Default: true
+    pub github_activity: Option<bool>,
 }
 
 /// Which of Forge's language services exist. One that is off has no panel, package manager,

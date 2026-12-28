@@ -56,11 +56,12 @@ impl Notifications {
 }
 
 /// Why GitHub sent it, as it reads on a card.
-fn reason(reason: &str) -> String {
+pub(super) fn reason(reason: &str) -> String {
     match reason {
         "mention" => "Mentioned you",
         "team_mention" => "Mentioned your team",
         "review_requested" => "Review requested",
+        "approval_requested" => "Approval requested",
         "assign" => "Assigned to you",
         "author" => "On yours",
         "comment" => "Reply",
@@ -265,7 +266,7 @@ impl HelmPanel {
     }
 
     /// Says so if GitHub did not take a mark, and asks again what is unread.
-    fn send_read(
+    pub(super) fn send_read(
         &mut self,
         sent: impl Future<Output = Result<(), GhError>> + 'static,
         cx: &mut Context<Self>,
@@ -328,6 +329,6 @@ mod tests {
     #[test]
     fn reasons_read_as_words() {
         assert_eq!(reason("ci_activity"), "Checks");
-        assert_eq!(reason("approval_requested"), "approval requested");
+        assert_eq!(reason("invitation"), "invitation");
     }
 }

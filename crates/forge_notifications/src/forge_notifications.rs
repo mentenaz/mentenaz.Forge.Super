@@ -2,7 +2,7 @@
 //! to it; views redraw through `cx.observe_global::<Notifications>`.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Global, SharedString, Window};
 use settings::{RegisterSetting, Settings, SettingsStore};
@@ -27,6 +27,7 @@ pub enum Source {
     Scripts,
     Database,
     Forge,
+    GitHub,
 }
 
 impl Source {
@@ -36,6 +37,7 @@ impl Source {
             Source::Scripts => "Scripts",
             Source::Database => "Database",
             Source::Forge => "Forge",
+            Source::GitHub => "GitHub",
         }
     }
 }
@@ -46,6 +48,11 @@ struct BellSettings {
     scripts: bool,
     database: bool,
     forge: bool,
+    github_reviews: bool,
+    github_mentions: bool,
+    github_assignments: bool,
+    github_checks: bool,
+    github_activity: bool,
 }
 
 impl Settings for BellSettings {
@@ -56,6 +63,11 @@ impl Settings for BellSettings {
             scripts: bell.scripts.unwrap_or(true),
             database: bell.database.unwrap_or(true),
             forge: bell.forge.unwrap_or(true),
+            github_reviews: bell.github_reviews.unwrap_or(true),
+            github_mentions: bell.github_mentions.unwrap_or(true),
+            github_assignments: bell.github_assignments.unwrap_or(true),
+            github_checks: bell.github_checks.unwrap_or(true),
+            github_activity: bell.github_activity.unwrap_or(true),
         }
     }
 }
@@ -70,6 +82,28 @@ fn is_listed(source: Source, cx: &App) -> bool {
         Source::Scripts => settings.scripts,
         Source::Database => settings.database,
         Source::Forge => settings.forge,
+        Source::GitHub => {
+            settings.github_reviews
+                || settings.github_mentions
+                || settings.github_assignments
+                || settings.github_checks
+                || settings.github_activity
+        }
+    })
+}
+
+/// Whether GitHub notifications sent for `reason` (the API's `reason` field)
+/// are switched on.
+pub fn lists_github_reason(reason: &str, cx: &App) -> bool {
+    if !cx.has_global::<SettingsStore>() {
+        return true;
+    }
+    BellSettings::try_get(cx).is_none_or(|settings| match reason {
+        "review_requested" | "approval_requested" => settings.github_reviews,
+        "mention" | "team_mention" => settings.github_mentions,
+        "assign" => settings.github_assignments,
+        "ci_activity" => settings.github_checks,
+        _ => settings.github_activity,
     })
 }
 
@@ -80,6 +114,8 @@ pub struct Notification {
     title: SharedString,
     detail: Option<SharedString>,
     on_open: Option<OpenHandler>,
+    key: Option<SharedString>,
+    age: Duration,
 }
 
 impl Notification {
@@ -90,7 +126,22 @@ impl Notification {
             title: title.into(),
             detail: None,
             on_open: None,
+            key: None,
+            age: Duration::ZERO,
         }
+    }
+
+    /// Names the thing it is about. A later one from the same source with the
+    /// same key replaces it, and [`retract`] takes it away.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// How long ago it happened, when that was before now.
+    pub fn age(mut self, age: Duration) -> Self {
+        self.age = age;
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -117,6 +168,7 @@ pub struct Entry {
     pub on_open: Option<OpenHandler>,
     pub at: Instant,
     pub unread: bool,
+    key: Option<SharedString>,
 }
 
 /// Newest first.
@@ -132,10 +184,17 @@ impl Notifications {
     /// The same thing again moves to the top instead of being listed twice.
     fn add(&mut self, notification: Notification) {
         self.entries.retain(|entry| {
-            entry.source != notification.source
-                || entry.kind != notification.kind
-                || entry.title != notification.title
-                || entry.detail != notification.detail
+            if entry.source != notification.source {
+                return true;
+            }
+            match &notification.key {
+                Some(key) => entry.key.as_ref() != Some(key),
+                None => {
+                    entry.kind != notification.kind
+                        || entry.title != notification.title
+                        || entry.detail != notification.detail
+                }
+            }
         });
         self.next_id += 1;
         self.entries.insert(
@@ -147,8 +206,11 @@ impl Notifications {
                 title: notification.title,
                 detail: notification.detail,
                 on_open: notification.on_open,
-                at: Instant::now(),
+                at: Instant::now()
+                    .checked_sub(notification.age)
+                    .unwrap_or_else(Instant::now),
                 unread: true,
+                key: notification.key,
             },
         );
         self.entries.truncate(MAX_NOTIFICATIONS);
@@ -166,6 +228,20 @@ pub fn dismiss(id: u64, cx: &mut App) {
     cx.default_global::<Notifications>()
         .entries
         .retain(|entry| entry.id != id);
+}
+
+/// Takes away the entry `source` listed under `key`, if it is still there.
+pub fn retract(source: Source, key: &str, cx: &mut App) {
+    let listed = |entry: &Entry| entry.source == source && entry.key.as_deref() == Some(key);
+    if !cx
+        .try_global::<Notifications>()
+        .is_some_and(|list| list.entries.iter().any(listed))
+    {
+        return;
+    }
+    cx.default_global::<Notifications>()
+        .entries
+        .retain(|entry| !listed(entry));
 }
 
 pub fn clear(cx: &mut App) {
@@ -246,6 +322,16 @@ mod tests {
         assert_eq!(list.entries.len(), MAX_NOTIFICATIONS);
         assert_eq!(list.entries[0].id, (MAX_NOTIFICATIONS + 5) as u64);
         assert!(list.entries.iter().all(|entry| entry.unread));
+    }
+
+    #[test]
+    fn a_key_replaces_the_earlier_entry_whatever_it_said() {
+        let mut list = Notifications::default();
+        list.add(Notification::new(Source::GitHub, Kind::Info, "old title").key("me/1"));
+        list.add(Notification::new(Source::GitHub, Kind::Info, "same").key("me/2"));
+        list.add(Notification::new(Source::GitHub, Kind::Info, "same").key("me/3"));
+        list.add(Notification::new(Source::GitHub, Kind::Info, "new title").key("me/1"));
+        assert_eq!(titles(&list), ["new title", "same", "same"]);
     }
 
     #[test]
