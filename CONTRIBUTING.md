@@ -5,6 +5,11 @@ Thank you for wanting to help. Forge Super is a personal fork of
 reviews can take a while. It is not affiliated with Zed Industries: please do
 not take problems with this fork to them.
 
+## Ask a question
+
+Ask in [Discussions](https://github.com/mentenaz/mentenaz.Forge.Super/discussions).
+Keep issues for bugs and feature requests.
+
 ## Report a bug
 
 [Open an issue](https://github.com/mentenaz/mentenaz.Forge.Super/issues) with:
