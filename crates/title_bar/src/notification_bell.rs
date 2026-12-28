@@ -126,11 +126,29 @@ impl NotificationList {
     }
 }
 
+/// How long ago, in the largest unit that has passed. A month counts as 30 days
+/// and a year as 365.
 fn age(elapsed: Duration) -> String {
-    match elapsed.as_secs() {
-        0..60 => "just now".to_string(),
-        seconds @ 60..3600 => format!("{}m ago", seconds / 60),
-        seconds => format!("{}h ago", seconds / 3600),
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    let seconds = elapsed.as_secs();
+    let days = seconds / DAY;
+    if seconds < MINUTE {
+        "just now".to_string()
+    } else if seconds < HOUR {
+        format!("{}m ago", seconds / MINUTE)
+    } else if seconds < DAY {
+        format!("{}h ago", seconds / HOUR)
+    } else if days < 7 {
+        format!("{days}d ago")
+    } else if days < 30 {
+        format!("{}w ago", days / 7)
+    } else if days < 365 {
+        // The last few days of a year are not yet a twelfth month.
+        format!("{}mo ago", (days / 30).min(11))
+    } else {
+        format!("{}y ago", days / 365)
     }
 }
 
@@ -203,5 +221,29 @@ impl Render for NotificationList {
                             .collect::<Vec<_>>(),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_are_in_the_largest_unit_that_has_passed() {
+        let age_of = |seconds| age(Duration::from_secs(seconds));
+        assert_eq!(age_of(59), "just now");
+        assert_eq!(age_of(3599), "59m ago");
+        assert_eq!(age_of(86_399), "23h ago");
+
+        let days_ago = |days: u64| age_of(days * 86_400);
+        assert_eq!(days_ago(1), "1d ago");
+        assert_eq!(days_ago(6), "6d ago");
+        assert_eq!(days_ago(7), "1w ago");
+        assert_eq!(days_ago(29), "4w ago");
+        assert_eq!(days_ago(30), "1mo ago");
+        assert_eq!(days_ago(68), "2mo ago");
+        assert_eq!(days_ago(364), "11mo ago");
+        assert_eq!(days_ago(365), "1y ago");
+        assert_eq!(days_ago(800), "2y ago");
     }
 }

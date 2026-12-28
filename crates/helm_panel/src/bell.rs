@@ -209,11 +209,26 @@ fn entry(key: String, login: String, account: &str, item: GhNotification) -> Not
         .ok()
         .and_then(|at| chrono::Utc::now().signed_duration_since(at).to_std().ok())
         .unwrap_or_default();
-    Notification::new(Source::GitHub, Kind::Info, item.subject.title.clone())
+    let kind = kind(&item.reason, &item.subject.title);
+    Notification::new(Source::GitHub, kind, item.subject.title.clone())
         .key(key)
         .age(age)
         .detail(detail)
         .on_open(move |window, cx| open(login.clone(), item.clone(), window, cx))
+}
+
+/// A finished workflow run says how it went only in its title ("CI workflow run
+/// failed for main branch"). Anything else is just news.
+fn kind(reason: &str, title: &str) -> Kind {
+    if reason != "ci_activity" {
+        Kind::Info
+    } else if title.contains(" run failed") {
+        Kind::Error
+    } else if title.contains(" run succeeded") {
+        Kind::Success
+    } else {
+        Kind::Info
+    }
 }
 
 fn open(login: String, item: GhNotification, window: &mut Window, cx: &mut App) {
@@ -316,6 +331,22 @@ impl HelmPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_runs_show_how_they_went() {
+        let failed = "CI workflow run failed for main branch";
+        assert_eq!(kind("ci_activity", failed), Kind::Error);
+        assert_eq!(
+            kind("ci_activity", "CI workflow run succeeded for main branch"),
+            Kind::Success
+        );
+        assert_eq!(
+            kind("ci_activity", "CI workflow run cancelled for main branch"),
+            Kind::Info
+        );
+        // A pull request whose title happens to say so is not a run.
+        assert_eq!(kind("review_requested", failed), Kind::Info);
+    }
 
     #[test]
     fn a_thread_is_listed_once_until_something_new_happens_on_it() {
