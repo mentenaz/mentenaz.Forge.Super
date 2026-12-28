@@ -10,14 +10,14 @@ use zed_actions::feedback::{EmailZed, FileBugReport, RequestFeature};
 actions!(
     zed,
     [
-        /// Opens the Zed repository on GitHub.
+        /// Opens the Forge Super repository on GitHub.
         OpenZedRepo,
         /// Copies installed extensions to the clipboard for bug reports.
         CopyInstalledExtensionsIntoClipboard
     ]
 );
 
-const ZED_REPO_URL: &str = "https://github.com/zed-industries/zed";
+const REPO_URL: &str = "https://github.com/mentenaz/mentenaz.Forge.Super";
 
 // Forge's own tracker and address: a fork's bugs are not Zed's to fix.
 const ISSUES_URL: &str = "https://github.com/mentenaz/mentenaz.Forge.Super/issues/new";
@@ -119,7 +119,7 @@ pub fn init(cx: &mut App) {
                 .detach();
             })
             .register_action(move |_, _: &OpenZedRepo, _, cx| {
-                cx.open_url(ZED_REPO_URL);
+                cx.open_url(REPO_URL);
             });
     })
     .detach();
