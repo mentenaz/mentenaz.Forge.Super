@@ -3,6 +3,31 @@
 
 use super::*;
 
+/// A repository's page and the screens drilled into from it.
+const REPO_DRIVEN: &[HelmScreen] = &[
+    HelmScreen::RepoDetail,
+    HelmScreen::Branches,
+    HelmScreen::Collaborators,
+    HelmScreen::Issues,
+    HelmScreen::IssueDetail,
+    HelmScreen::Pulls,
+    HelmScreen::PrDetail,
+    HelmScreen::Releases,
+    HelmScreen::Packages,
+    HelmScreen::Traffic,
+    HelmScreen::Commits,
+    HelmScreen::WorkflowRuns,
+    HelmScreen::Deployments,
+    HelmScreen::Tags,
+    HelmScreen::Security,
+];
+
+/// Whether `screen` is one of a repository's own screens below its page, which
+/// does not otherwise say which repository it is about.
+pub(super) fn is_repo_subpage(screen: HelmScreen) -> bool {
+    screen != HelmScreen::RepoDetail && REPO_DRIVEN.contains(&screen)
+}
+
 impl HelmPanel {
     /// Lands on `screen` without touching `back_stack`/`forward_stack` —
     /// for internal state-machine transitions. User-initiated navigation
@@ -27,23 +52,6 @@ impl HelmPanel {
             HelmScreen::OrgMembers,
             HelmScreen::UserProfile,
             HelmScreen::RepoList,
-            HelmScreen::RepoDetail,
-            HelmScreen::Branches,
-            HelmScreen::Collaborators,
-            HelmScreen::Issues,
-            HelmScreen::IssueDetail,
-            HelmScreen::Pulls,
-            HelmScreen::PrDetail,
-            HelmScreen::Releases,
-            HelmScreen::Packages,
-            HelmScreen::Traffic,
-            HelmScreen::Commits,
-            HelmScreen::WorkflowRuns,
-            HelmScreen::Deployments,
-            HelmScreen::Tags,
-            HelmScreen::Security,
-        ];
-        const REPO_DRIVEN: &[HelmScreen] = &[
             HelmScreen::RepoDetail,
             HelmScreen::Branches,
             HelmScreen::Collaborators,
@@ -181,5 +189,21 @@ impl HelmPanel {
                         _ => {}
                     }))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_repository_header_is_pinned_only_below_its_page() {
+        assert!(is_repo_subpage(HelmScreen::Branches));
+        assert!(is_repo_subpage(HelmScreen::PrDetail));
+        assert!(is_repo_subpage(HelmScreen::Security));
+        // The page draws its own, and these are not about one repository.
+        assert!(!is_repo_subpage(HelmScreen::RepoDetail));
+        assert!(!is_repo_subpage(HelmScreen::RepoList));
+        assert!(!is_repo_subpage(HelmScreen::Menu));
     }
 }

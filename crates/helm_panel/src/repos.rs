@@ -371,26 +371,16 @@ impl HelmPanel {
     /// there's no feature-toggle port, and Branches/Collaborators drill into
     /// real screens — so the read side plus Clone (with an optional custom
     /// target folder via [`Self::pick_clone_dir`]) is fully covered.
-    pub(super) fn render_repo_detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted_foreground = cx.theme().muted_foreground;
+    /// The repository's name and visibility with its two buttons: the top of
+    /// its page, and pinned above the screens reached from it.
+    pub(super) fn render_repo_header(
+        &self,
+        repo: &Repo,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let foreground = cx.theme().foreground;
 
-        let Some(repo) = self.selected_repo.clone() else {
-            return v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted_foreground)
-                        .child("No repo selected"),
-                )
-                .into_any_element();
-        };
-
-        let header_row = h_flex()
+        h_flex()
             .items_center()
             .justify_between()
             .gap_2()
@@ -437,7 +427,26 @@ impl HelmPanel {
                                 this.open_edit_repo_dialog(window, cx)
                             })),
                     ),
-            );
+            )
+    }
+
+    pub(super) fn render_repo_detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted_foreground = cx.theme().muted_foreground;
+
+        let Some(repo) = self.selected_repo.clone() else {
+            return v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted_foreground)
+                        .child("No repo selected"),
+                )
+                .into_any_element();
+        };
 
         let topics_row = (!repo.topics.is_empty()).then(|| {
             h_flex()
@@ -536,7 +545,7 @@ impl HelmPanel {
             .child(
                 v_flex()
                     .flex_none()
-                    .child(header_row)
+                    .child(self.render_repo_header(&repo, cx))
                     .child(Separator::horizontal())
                     .children(topics_row)
                     .child(details)

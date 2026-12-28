@@ -951,6 +951,17 @@ impl Render for HelmPanel {
             .child(Separator::horizontal())
             .children(self.render_trust_banner(cx))
             .children(self.render_identity_header(cx))
+            .children(
+                self.selected_repo
+                    .clone()
+                    .filter(|_| navigation::is_repo_subpage(self.screen))
+                    .map(|repo| {
+                        v_flex()
+                            .flex_shrink_0()
+                            .child(self.render_repo_header(&repo, cx))
+                            .child(Separator::horizontal())
+                    }),
+            )
             .child(
                 v_flex()
                     .flex_1()
