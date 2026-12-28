@@ -1,83 +1,71 @@
-# Contributing to Zed
+# Contributing to Mentenaz Forge Super
 
-Thank you for helping us make Zed better!
+Thank you for wanting to help. Forge Super is a personal fork of
+[Zed](https://github.com/zed-industries/zed), looked after by one person, so
+reviews can take a while. It is not affiliated with Zed Industries: please do
+not take problems with this fork to them.
 
-## Before you start
+## Report a bug
 
-- **Keep no more than three PRs open at a time.**
-  This limit helps us keep up with reviews and ensures all contributors get a fair share of our reviewing capacity.
-  Start with one and see it through; we're lucky to get a lot of contributions, and the pattern we've seen is that landing your first PR dramatically improves the odds for every PR after it.
-  A stack of open PRs on the other hand tends to go stale as `main` changes.
-- **Discuss features with us before you start writing code for them**.
-  If there isn't a GitHub issue with staff confirmation that we want it, start a [GitHub discussion](https://github.com/zed-industries/zed/discussions), not a PR or a new issue.
-  This especially applies to changes to the Zed Extension API.
-  - Before proposing a larger feature, read the [Zed Feature Process](./docs/src/development/feature-process.md) for the context, integration points, and design decisions to cover.
+[Open an issue](https://github.com/mentenaz/mentenaz.Forge.Super/issues) with:
 
-All activity in Zed forums is subject to our [Code of Conduct](https://zed.dev/code-of-conduct).
+- your operating system, and the version from **About**;
+- the steps that make it happen, and what you expected instead;
+- a screenshot or screen recording if you can;
+- the relevant part of the log. It is in
+  `%LOCALAPPDATA%\ForgeSuper\logs\ForgeSuper.log` on Windows. Check it for
+  anything private before you paste it.
 
-### Things we will (probably) not merge
+If the same thing happens in plain Zed, it is probably Zed's to fix.
 
-There are few hard-and-fast rules, but we typically don't merge:
+## Suggest a feature
 
-- **Changes that can be provided by an extension**, such as new languages or themes. See the [extension development docs](https://zed.dev/docs/extensions/developing-extensions).
-- **Extension API changes without prior discussion** involving Zed staff.
-- **New file icons.** Our default icons are hand-designed to fit together; please don't submit off-the-shelf SVGs.
-- **Features whose complexity outweighs their benefit**, in our judgement, for the number of people who would use them.
-- **Giant refactorings.**
-- **Non-trivial changes without tests.**
-- **Style-only code changes that don't alter app logic.** Reducing allocations, removing `.unwrap()`s, and fixing typos are welcome; making code "more readable" alone may not be.
-- **LLM-generated work the author doesn't understand.**
+Open an issue and describe what you are trying to do. Please do this before
+writing a large change, so that nobody builds something that will not be merged.
 
-### We love PRs that...
+## Build and test
 
-- **Fix or extend the docs**: browse [docs issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20type%3ADocs).
-- **Close issues curated for the community:** [good first issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22.contrib%2Fgood%20first%20issue%22), [good non-first issues](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22.contrib%2Fgood%20non-first%20issue%22).
-- **Fix bugs**: start with [triaged bugs with confirmed reproduction steps](https://github.com/zed-industries/zed/issues?q=is%3Aissue%20state%3Aopen%20type%3ABug%20label%3Astate%3Areproducible), or browse [area labels](https://github.com/zed-industries/zed/labels?q=area%3A*) for parts of Zed you care about.
-  Select a label, then add `type:Bug` to the search.
-- **Make existing features work for more people** through small enhancements, such as support for more platforms or modes.
-- **Add small features**, like keybindings or actions you miss from other editors.
-- **Join a Community Program** like [Let's Git Together](https://github.com/zed-industries/zed/issues/41541) or [The Guild](https://zed.dev/community/guild).
-- **Build features we've explicitly invited contributions for**, listed on the [community feature board](https://github.com/orgs/zed-industries/projects/78/views/4).
+Set up your machine with the guide for
+[Windows](docs/src/development/windows.md),
+[Linux](docs/src/development/linux.md) or
+[macOS](docs/src/development/macos.md). Windows is where Forge Super is
+developed and tested most.
 
-## AI Policy
+On Windows, build and run a copy that leaves an installed Forge alone:
 
-We welcome the use of LLMs for coding, but we hold a high bar for all contributions, and **we expect a human in the loop who genuinely understands the work an LLM produces** on their behalf.
+```powershell
+.\script\run-isolated.ps1
+```
 
-For that reason, we **don't accept contributions from autonomous agents**. Pull requests that appear to violate this may be closed without notice.
+Run the tests for the crates this fork adds:
 
-**Don't rely on LLMs to write the whole thing for you when communicating with the maintainers** (meaning replies to comments, PR descriptions, and alike). The readers are humans, and we'd like to hear from you, not from a model (we have models at home).
+```powershell
+.\script\test-fork-crates.ps1
+```
 
-If you're a non-native English speaker using an LLM to thoroughly edit or translate your messages to the maintainers, we'd encourage you to **put the machine translation in a quote block and include the original text in your native language after it**.
+If you changed one of Zed's own crates, run its tests as well, for example
+`cargo test -p workspace`.
 
-If you think it's helpful/necessary to **share context from a chat with an LLM**, please put the **relevant part of it** in a quote block (e.g., using `>`), **disclose it as AI-generated**, and add your own commentary explaining **why it's relevant and what you take from it**.
+## Open a pull request
 
-This policy was adapted from [ripgrep's AI policy](https://github.com/BurntSushi/ripgrep/blob/f0cec341ab95c25c691ad3d5754d4bd9eedde21f/AI_POLICY.md).
+- Keep it to one thing.
+- Build it and try it yourself first, and say how you tested it.
+- Add a screenshot or recording for anything you can see.
+- Add a test where the behaviour can be tested.
+- Format only the files you changed. Much of the code is Zed's, and
+  reformatting it makes later merges from Zed harder.
+- Keep changes to Zed's own crates small, for the same reason. New features
+  belong in their own crate where they can.
 
-## Sending changes
+Using AI tools is fine. Read and understand everything you send, and write the
+description so that a person can follow it.
 
-**Build and run Zed locally, then manually test your changes before opening a PR.** Follow the guide for [macOS](./docs/src/development/macos.md), [Linux](./docs/src/development/linux.md), [Windows](./docs/src/development/windows.md), or [FreeBSD](./docs/src/development/freebsd.md).
+## Licence
 
-When preparing your PR:
+There is no contributor licence agreement to sign. By sending a change you
+agree that it is under the same licence as the code it changes: see
+[LICENSE-GPL](LICENSE-GPL) and [LICENSE-APACHE](LICENSE-APACHE), and the
+licence file in the crate where there is one.
 
-- **Review your own work**, including any AI-assisted code. Follow the [pull request template](./.github/pull_request_template.md?plain=1) for testing details and the self-review checklist.
-- **For visual changes, attach screenshots or a video** and work through the [UI/UX checklist](./docs/src/development/ui-checklist.md). For non-visual improvements and changes, include benchmarks or other artifacts produced when testing.
-- **Keep each PR about one thing**, leaving unrelated features and refactoring for another PR.
-- **Sign the [Contributor License Agreement](https://zed.dev/cla)** so that your contribution can be merged.
-
-**Opening a PR does not guarantee a merge.** We may decline a change that doesn't fit Zed's direction or quality standards, even after you've put work into it. Confirming interest early and following this guide give your PR the best chance.
-
-**Pinging maintainers by username or emailing them does not raise your PR's priority**; it takes time away from review.
-
-## Resources
-
-### UI/UX checklist
-
-For UI changes, use the [UI/UX checklist](./docs/src/development/ui-checklist.md) in the development docs.
-
-### Bird's-eye view of Zed
-
-For a tour of the main crates, see the [codebase overview](https://zed.dev/docs/development#birds-eye-view-of-zed) in the development docs.
-
-### Packaging Zed
-
-Check our [notes for packaging Zed](https://zed.dev/docs/development/linux#notes-for-packaging-zed).
+Everyone taking part is expected to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
