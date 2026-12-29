@@ -65,6 +65,7 @@ mod result_grid;
 mod sql_completion;
 mod sql_format;
 mod sql_guard;
+mod sensitive_sql;
 mod sql_highlight;
 // Ported whole; its Tab-expansion helpers are not wired up yet.
 #[allow(dead_code)]

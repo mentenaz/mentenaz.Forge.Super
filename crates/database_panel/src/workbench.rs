@@ -26,9 +26,9 @@ use database_backend::drivers::oracle;
 use database_backend::{ConnectionId, DbType, QueryResult};
 use gpui::{
     App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, PromptLevel,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{
@@ -47,6 +47,7 @@ use gpui_component::{
 use workspace::{Item, Workspace};
 
 use crate::result_grid::ResultGrid;
+use crate::sensitive_sql::contains_password;
 use crate::sql_completion::{self, Catalog, SnippetRewind, SqlCompletionProvider};
 use crate::sql_format::format_sql;
 use crate::sql_guard::{self, Dialect};
@@ -56,8 +57,50 @@ use crate::sql_statements::{script_statements, statement_at};
 use crate::sql_types::{ColumnMeta, TableRef};
 use crate::tree_row::schema_tree_row;
 use database_backend::CancellationToken;
+use gpui::TaskExt as _;
 
 use crate::{CopyResultRow, DatabasePanel, FormatSql, SchemaKey, SchemaState};
+
+/// The largest script the workbench editor is asked to hold.
+const MAX_SQL_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+fn read_sql_file(path: &std::path::Path) -> Result<String, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > MAX_SQL_FILE_BYTES {
+        return Err("The file is larger than 2 MB, which is too large for the editor.".into());
+    }
+    decode_sql_file(std::fs::read(path).map_err(|error| error.to_string())?)
+}
+
+/// UTF-8, or the UTF-16 that SQL Server Management Studio can save scripts as.
+fn decode_sql_file(bytes: Vec<u8>) -> Result<String, String> {
+    let not_text = || "The file is not UTF-8 or UTF-16 text.".to_string();
+    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(not_text());
+        }
+        String::from_utf16(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>())
+            .map_err(|_| not_text())
+    };
+    let text = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        utf16(rest, u16::from_le_bytes)?
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        utf16(rest, u16::from_be_bytes)?
+    } else {
+        let mut text = String::from_utf8(bytes).map_err(|_| not_text())?;
+        if text.starts_with('\u{feff}') {
+            text.remove(0);
+        }
+        text
+    };
+    if text.contains('\0') {
+        return Err(not_text());
+    }
+    Ok(text.replace("\r\n", "\n"))
+}
 
 fn sql_string_literal(value: &str) -> String {
     let mut literal = String::with_capacity(value.len() + 2);
@@ -840,6 +883,106 @@ impl DatabasePanel {
         }
     }
 
+    /// Picks a `.sql` file and puts it in the editor, as pasting it would.
+    /// Nothing runs until Run is pressed.
+    fn open_sql_file(&mut self, key: SchemaKey, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open SQL file".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = prompt
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .and_then(|mut paths| paths.pop())
+            else {
+                return;
+            };
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let read = cx
+                .background_spawn(async move { read_sql_file(&path) })
+                .await;
+            let text = match read {
+                Ok(text) => text,
+                Err(error) => {
+                    let Ok(answer) = cx.update(|window, cx| {
+                        window.prompt(
+                            PromptLevel::Warning,
+                            &format!("Could not open {name}"),
+                            Some(&error),
+                            &["OK"],
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    answer.await.ok();
+                    return;
+                }
+            };
+
+            let Ok(replaces) = this.read_with(cx, |this, cx| {
+                this.workbenches.get(&key).is_some_and(|workbench| {
+                    let current = workbench.editor.read(cx).value();
+                    !current.trim().is_empty() && current.as_ref() != text
+                })
+            }) else {
+                return;
+            };
+            if replaces {
+                let Ok(answer) = cx.update(|window, cx| {
+                    window.prompt(
+                        PromptLevel::Info,
+                        &format!("Replace the editor's SQL with {name}?"),
+                        Some("Undo brings back what is there now."),
+                        &["Replace", "Cancel"],
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                if answer.await.ok() != Some(0) {
+                    return;
+                }
+            }
+            this.update_in(cx, |this, window, cx| {
+                this.load_workbench_sql(&key, text, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Replaces the whole editor with `sql` as one undo step.
+    fn load_workbench_sql(
+        &mut self,
+        key: &SchemaKey,
+        sql: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workbench) = self.workbenches.get_mut(key) else {
+            return;
+        };
+        // A write still waiting for a yes is for the SQL being replaced.
+        workbench.pending_write = None;
+        let text = workbench.editor.update(cx, |editor, cx| {
+            let all = 0..editor.value().len();
+            editor.set_selections(vec![(all, false)], cx);
+            editor.replace(sql, window, cx);
+            editor.value().to_string()
+        });
+        self.set_workbench_draft(key.clone(), text, cx);
+        cx.notify();
+    }
+
     /// Whether `sql` only reads, by the rules of `id`'s database.
     fn only_reads(&self, id: ConnectionId, sql: &str) -> bool {
         let db_type = self
@@ -1000,9 +1143,11 @@ impl DatabasePanel {
             workbench.cancel = session.can_cancel().then(|| cancel.clone());
             workbench.result = None;
             workbench.outcomes.clear();
-            workbench.history.retain(|entry| entry != &sql);
-            workbench.history.insert(0, sql.clone());
-            workbench.history.truncate(MAX_HISTORY_ENTRIES);
+            if !contains_password(&sql) {
+                workbench.history.retain(|entry| entry != &sql);
+                workbench.history.insert(0, sql.clone());
+                workbench.history.truncate(MAX_HISTORY_ENTRIES);
+            }
         }
         self.workbench_history.insert(
             key.clone(),
@@ -1422,6 +1567,7 @@ impl DatabasePanel {
 
         let format_key = key.clone();
         let format_button_key = key.clone();
+        let open_key = key.clone();
         v_flex()
             .id(("workbench-editor", id.0))
             .size_full()
@@ -1474,6 +1620,17 @@ impl DatabasePanel {
                             .gap_2()
                             .items_center()
                             .child(
+                                Button::new(("open-sql-file", id.0))
+                                    .ghost()
+                                    .label("Open SQL file")
+                                    .tooltip("Put a .sql file in the editor, ready to run")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.open_sql_file(open_key.clone(), window, cx);
+                                        },
+                                    )),
+                            )
+                            .child(
                                 Button::new(("format-query", id.0))
                                     .ghost()
                                     .label("Format")
@@ -1512,6 +1669,23 @@ impl DatabasePanel {
                                     }))
                             }),
                     ),
+            )
+            .when(
+                self.workbench_drafts
+                    .get(key)
+                    .is_some_and(|text| contains_password(text)),
+                |this| {
+                    this.child(
+                        div().w_full().flex_shrink_0().px_3().py_1().child(
+                            Label::new(
+                                "Contains a password: not saved to history, and this \
+                                 editor's text is not kept after a restart.",
+                            )
+                            .text_xs()
+                            .text_color(cx.theme().warning),
+                        ),
+                    )
+                },
             )
             .children(self.render_write_confirmation(key, cx))
             .child(
@@ -1745,12 +1919,26 @@ impl DatabasePanel {
     pub(crate) fn load_persisted_workbench_drafts(
         cx: &App,
     ) -> std::collections::HashMap<SchemaKey, String> {
-        db::kvp::KeyValueStore::global(cx)
+        let kvp = db::kvp::KeyValueStore::global(cx);
+        let Some(json) = kvp
             .read_kvp(DATABASE_WORKBENCH_DRAFTS_KVP_KEY)
             .ok()
             .flatten()
-            .map(|json| drafts_from_json(&json))
-            .unwrap_or_default()
+        else {
+            return Default::default();
+        };
+        let mut drafts = drafts_from_json(&json);
+        let saved = drafts.len();
+        drafts.retain(|_, text| !contains_password(text));
+        if drafts.len() != saved {
+            let json = drafts_to_json(&drafts);
+            cx.background_spawn(async move {
+                kvp.write_kvp(DATABASE_WORKBENCH_DRAFTS_KVP_KEY.to_string(), json?)
+                    .await
+            })
+            .detach_and_log_err(cx);
+        }
+        drafts
     }
 
     /// Persists `self.workbench_history` — every `(connection, database)`'s
@@ -1789,19 +1977,29 @@ impl DatabasePanel {
     pub(crate) fn load_persisted_workbench_history(
         cx: &App,
     ) -> std::collections::HashMap<SchemaKey, Vec<String>> {
-        db::kvp::KeyValueStore::global(cx)
+        let kvp = db::kvp::KeyValueStore::global(cx);
+        let Some(mut cache) = kvp
             .read_kvp(DATABASE_WORKBENCH_HISTORY_KVP_KEY)
             .ok()
             .flatten()
             .and_then(|json| serde_json::from_str::<SerializedWorkbenchHistory>(&json).ok())
-            .map(|cache| {
-                cache
-                    .entries
-                    .into_iter()
-                    .map(|entry| ((entry.connection_id, entry.database), entry.history))
-                    .collect()
+        else {
+            return Default::default();
+        };
+        // Earlier builds kept statements with passwords: rewrite without them.
+        if remove_passwords(&mut cache) {
+            let json = serde_json::to_string(&cache);
+            cx.background_spawn(async move {
+                kvp.write_kvp(DATABASE_WORKBENCH_HISTORY_KVP_KEY.to_string(), json?)
+                    .await
             })
-            .unwrap_or_default()
+            .detach_and_log_err(cx);
+        }
+        cache
+            .entries
+            .into_iter()
+            .map(|entry| ((entry.connection_id, entry.database), entry.history))
+            .collect()
     }
 }
 
@@ -1820,6 +2018,7 @@ fn drafts_to_json(
 ) -> serde_json::Result<String> {
     let entries = drafts
         .iter()
+        .filter(|(_, text)| !contains_password(text))
         .map(
             |((connection_id, database), text)| SerializedWorkbenchDraft {
                 connection_id: *connection_id,
@@ -1849,6 +2048,17 @@ struct SerializedWorkbenchHistoryEntry {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 struct SerializedWorkbenchHistory {
     entries: Vec<SerializedWorkbenchHistoryEntry>,
+}
+
+/// Takes statements with passwords out of saved history. Says whether any were.
+fn remove_passwords(cache: &mut SerializedWorkbenchHistory) -> bool {
+    let mut removed = false;
+    for entry in &mut cache.entries {
+        let before = entry.history.len();
+        entry.history.retain(|sql| !contains_password(sql));
+        removed |= entry.history.len() != before;
+    }
+    removed
 }
 
 /// What Run executes: the selected SQL, or the whole editor when nothing but
@@ -2122,6 +2332,48 @@ fn may_change_schema(sql: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn passwords_are_not_written_to_disk() {
+        let key = (ConnectionId(1), "db".to_string());
+        let secret = "CREATE USER app WITH PASSWORD 'secret'".to_string();
+        let drafts = std::collections::HashMap::from([(key.clone(), secret.clone())]);
+        assert!(!drafts_to_json(&drafts).unwrap().contains("secret"));
+
+        let mut cache = SerializedWorkbenchHistory {
+            entries: vec![SerializedWorkbenchHistoryEntry {
+                connection_id: key.0,
+                database: key.1,
+                history: vec![secret, "SELECT 1".to_string()],
+            }],
+        };
+        assert!(remove_passwords(&mut cache));
+        assert_eq!(cache.entries[0].history, ["SELECT 1"]);
+        assert!(!remove_passwords(&mut cache));
+    }
+
+    #[test]
+    fn sql_files_are_read_as_utf8_or_utf16() {
+        let expected = Ok("SELECT 'é';\nSELECT 2;".to_string());
+        let text = "SELECT 'é';\r\nSELECT 2;";
+        assert_eq!(super::decode_sql_file(text.as_bytes().to_vec()), expected);
+
+        let mut with_mark = vec![0xEF, 0xBB, 0xBF];
+        with_mark.extend_from_slice(text.as_bytes());
+        assert_eq!(super::decode_sql_file(with_mark), expected);
+
+        let mut little = vec![0xFF, 0xFE];
+        little.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(super::decode_sql_file(little), expected);
+
+        let mut big = vec![0xFE, 0xFF];
+        big.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(super::decode_sql_file(big), expected);
+
+        assert!(super::decode_sql_file(vec![0xFF, 0xFE, 0x41]).is_err());
+        assert!(super::decode_sql_file(vec![0xC3, 0x28]).is_err());
+        assert!(super::decode_sql_file(b"SQLite\0\x01".to_vec()).is_err());
+    }
+
     #[test]
     fn ddl_statements_may_change_the_schema() {
         assert!(may_change_schema("CREATE TABLE t (id int)"));

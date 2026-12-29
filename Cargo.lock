@@ -5000,6 +5000,7 @@ dependencies = [
  "log",
  "lsp-types 0.97.0",
  "project",
+ "regex",
  "serde",
  "serde_json",
  "settings",

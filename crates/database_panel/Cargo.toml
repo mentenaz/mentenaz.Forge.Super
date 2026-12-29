@@ -30,6 +30,7 @@ log.workspace = true
 # `gpui_component`'s completion API uses this release, not Zed's fork.
 lsp_types = { package = "lsp-types", version = "0.97", features = ["proposed"] }
 project.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlformat.workspace = true
